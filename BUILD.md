@@ -62,18 +62,23 @@ To verify release compilation without an owner key, use `:app:assembleRelease`. 
 
 Release builds target API 36, enable R8, and remove unused resources. Follow [PUBLISHING.md](PUBLISHING.md) before uploading a bundle.
 
-## Before you push
+## Automatic builds
 
-There is no automated check on GitHub, so run the same checks locally:
+[`.github/workflows/android.yml`](.github/workflows/android.yml) runs the unit tests and lint, then builds the release APK, on every update of `main` and on pull requests into it. To download an APK, sign in to GitHub, open the run under **Actions**, and choose the file under **Artifacts**. GitHub deletes it after 90 days.
 
-```powershell
-.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleRelease --no-daemon
+Without a signing key in the repository's secrets, each APK is signed with a temporary key. Android then refuses to install one build over another, and uninstalling the old one deletes its palettes. To sign every build of `main` with your own key, create it with `./scripts/create-upload-keystore.sh` and store it once:
+
+```bash
+base64 -i release/campalette-upload.jks | gh secret set SIGNING_KEYSTORE
+gh secret set SIGNING_PROPERTIES < keystore.properties
 ```
 
-With an emulator or phone connected, also run the device tests:
+Pull requests never use that key.
 
-```powershell
-.\gradlew.bat :app:connectedDebugAndroidTest --no-daemon
+The device tests need an emulator or phone, so run them locally before you push:
+
+```bash
+./gradlew :app:connectedDebugAndroidTest --no-daemon
 ```
 
 ## Benchmark build
