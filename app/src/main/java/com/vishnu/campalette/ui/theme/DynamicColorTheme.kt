@@ -1,276 +1,139 @@
 package com.vishnu.campalette.ui.theme
 
-import android.graphics.Bitmap
+import androidx.compose.animation.core.spring
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
-import androidx.palette.graphics.Palette
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.graphics.ColorUtils
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
 
+val ExpressiveSpatialSpring = spring<Float>(dampingRatio = 0.82f, stiffness = 400f)
+val ExpressiveEffectsSpring = spring<Float>(dampingRatio = 1.0f, stiffness = 400f)
+val ExpressiveEffectsColorSpring = spring<Color>(dampingRatio = 1.0f, stiffness = 400f)
+
+/** An accent taken from the user's palette, already adjusted so text and labels stay readable. */
 @Immutable
-data class DynamicThemeColors(
-    val primaryShift: Color = AtelierPrimary,
-    val primaryContainerShift: Color = AtelierPrimaryContainer,
-    val primaryFixedShift: Color = AtelierPrimaryFixed,
-    val primaryFixedDimShift: Color = AtelierPrimaryFixedDim,
-    val surfaceTintShift: Color = AtelierSurfaceTint,
-    val surfaceContainerLowShift: Color = AtelierSurfaceContainerLow,
-    val blendFactor: Float = 0f
+data class PaletteAccent(
+    /** For text and icons on the page, cards, and sheets. */
+    val text: Color,
+    /** For filled buttons with white labels. */
+    val fill: Color,
+    /** A quiet wash for selected rows. */
+    val container: Color
 )
 
-val LocalDynamicThemeColors = staticCompositionLocalOf { DynamicThemeColors() }
+private const val MIN_CONTRAST = 4.5
+private const val NEUTRAL_CHROMA = 18.0
+private const val MIN_ACCENT_CHROMA = 38.0
+private const val MAX_ACCENT_CHROMA = 88.0
 
-fun blendColors(base: Color, overlay: Color, factor: Float): Color {
-    if (factor <= 0f) return base
-    if (factor >= 1f) return overlay
-    val r = base.red * (1f - factor) + overlay.red * factor
-    val g = base.green * (1f - factor) + overlay.green * factor
-    val b = base.blue * (1f - factor) + overlay.blue * factor
-    return Color(r, g, b, base.alpha)
+/** Hues this close to the error red, about 20 degrees, make buttons look destructive. */
+private const val MIN_ERROR_HUE_DISTANCE = 0.35
+
+/**
+ * Picks the leading color of [palette], then its most vivid ones. Greys are skipped, and so are
+ * reds that would make every control look like a delete button. Returns null when nothing is left,
+ * which keeps the standard accent.
+ */
+fun paletteAccent(palette: List<Int>, darkTheme: Boolean): PaletteAccent? {
+    val colors = palette.map(::toLch)
+    val error = toLch((if (darkTheme) AtelierDarkError else AtelierError).toArgb())
+    return (colors.take(1) + colors.drop(1).sortedByDescending { it.chroma })
+        .filter { it.chroma >= NEUTRAL_CHROMA }
+        .map { accentFrom(it, darkTheme) }
+        .firstOrNull { toLch(it.text.toArgb()).hueDistance(error) >= MIN_ERROR_HUE_DISTANCE }
 }
 
-fun Bitmap.extractDominantColor(): Int? {
-    val palette = Palette.from(this).generate()
-    return palette.vibrantSwatch?.rgb
-        ?: palette.dominantSwatch?.rgb
-        ?: palette.mutedSwatch?.rgb
-}
+private fun accentFrom(seed: Lch, darkTheme: Boolean): PaletteAccent {
+    val chroma = seed.chroma.coerceIn(MIN_ACCENT_CHROMA, MAX_ACCENT_CHROMA)
+    val white = android.graphics.Color.WHITE
 
-fun createDynamicColors(
-    seedColor: Int,
-    blendFactor: Float = 0.22f,
-    basePrimary: Color = AtelierPrimary,
-    basePrimaryContainer: Color = AtelierPrimaryContainer,
-    basePrimaryFixed: Color = AtelierPrimaryFixed,
-    basePrimaryFixedDim: Color = AtelierPrimaryFixedDim,
-    baseSurfaceTint: Color = AtelierSurfaceTint,
-    baseSurfaceContainerLow: Color = AtelierSurfaceContainerLow
-): DynamicThemeColors {
-    if (blendFactor <= 0f) return DynamicThemeColors()
-
-    val seed = Color(seedColor)
-    val seedLuminance = seed.luminance()
-    val isDark = seedLuminance < 0.35f
-    val isLight = seedLuminance > 0.75f
-
-    val adjustedBlend = when {
-        isDark -> blendFactor * 0.75f
-        isLight -> blendFactor * 0.6f
-        else -> blendFactor
+    val fill = readable(seed.copy(chroma = chroma, lightness = seed.lightness.coerceIn(36.0, 60.0)), -1.0) {
+        ColorUtils.calculateContrast(white, it) >= MIN_CONTRAST
     }
+    // The hardest surface to read on: the page in light mode, a card on a sheet in dark mode.
+    val surface = if (darkTheme) 0xFF2C2C2E.toInt() else AtelierBackground.toArgb()
+    val text = readable(
+        seed.copy(chroma = chroma, lightness = seed.lightness.coerceIn(36.0, 76.0)),
+        step = if (darkTheme) 1.0 else -1.0
+    ) { ColorUtils.calculateContrast(it, surface) >= MIN_CONTRAST }
 
-    return DynamicThemeColors(
-        primaryShift = blendColors(basePrimary, seed, adjustedBlend * 0.55f),
-        primaryContainerShift = blendColors(basePrimaryContainer, seed, adjustedBlend * 0.32f),
-        primaryFixedShift = blendColors(basePrimaryFixed, seed, adjustedBlend * 0.2f),
-        primaryFixedDimShift = blendColors(basePrimaryFixedDim, seed, adjustedBlend * 0.2f),
-        surfaceTintShift = blendColors(baseSurfaceTint, seed, adjustedBlend * 0.3f),
-        surfaceContainerLowShift = baseSurfaceContainerLow,
-        blendFactor = adjustedBlend
+    val base = if (darkTheme) Color(0xFF1C1C1E) else Color.White
+    return PaletteAccent(
+        text = Color(text),
+        fill = Color(fill),
+        container = Color(text).copy(alpha = if (darkTheme) 0.22f else 0.11f).compositeOver(base)
     )
 }
 
-@Composable
-fun DynamicThemeProvider(
-    dominantColor: Int?,
-    content: @Composable () -> Unit
-) {
-    val currentColorScheme = MaterialTheme.colorScheme
-    val atelierColors = AtelierTheme.colors
-    val dynamicColors = remember(dominantColor, currentColorScheme, atelierColors) {
-        if (dominantColor != null) {
-            createDynamicColors(
-                seedColor = dominantColor,
-                basePrimary = currentColorScheme.primary,
-                basePrimaryContainer = currentColorScheme.primaryContainer,
-                basePrimaryFixed = atelierColors.primaryFixed,
-                basePrimaryFixedDim = atelierColors.primaryFixedDim,
-                baseSurfaceTint = currentColorScheme.surfaceTint,
-                baseSurfaceContainerLow = atelierColors.surfaceContainerLow
-            )
-        } else {
-            DynamicThemeColors(
-                primaryShift = currentColorScheme.primary,
-                primaryContainerShift = currentColorScheme.primaryContainer,
-                primaryFixedShift = atelierColors.primaryFixed,
-                primaryFixedDimShift = atelierColors.primaryFixedDim,
-                surfaceTintShift = currentColorScheme.surfaceTint,
-                surfaceContainerLowShift = atelierColors.surfaceContainerLow
-            )
-        }
-    }
+private data class Lch(val lightness: Double, val chroma: Double, val hue: Double) {
+    fun toColor(): Int =
+        ColorUtils.LABToColor(lightness, chroma * cos(hue), chroma * sin(hue))
 
-    val dynamicColorScheme = remember(dynamicColors, currentColorScheme) {
-        if (dynamicColors.blendFactor > 0f) {
-            currentColorScheme.copy(
-                primary = dynamicColors.primaryShift,
-                primaryContainer = dynamicColors.primaryContainerShift,
-                surfaceTint = dynamicColors.surfaceTintShift
-            )
-        } else {
-            currentColorScheme
-        }
-    }
-
-    val currentAtelierColors = LocalAtelierColors.current
-    val dynamicAtelierColors = remember(dynamicColors, currentAtelierColors) {
-        if (dynamicColors.blendFactor > 0f) {
-            currentAtelierColors.copy(
-                primaryFixed = dynamicColors.primaryFixedShift,
-                primaryFixedDim = dynamicColors.primaryFixedDimShift,
-                surfaceContainerLow = dynamicColors.surfaceContainerLowShift
-            )
-        } else {
-            currentAtelierColors
-        }
-    }
-
-    CompositionLocalProvider(
-        LocalDynamicThemeColors provides dynamicColors,
-        LocalAtelierColors provides dynamicAtelierColors
-    ) {
-        MaterialTheme(
-            colorScheme = dynamicColorScheme,
-            typography = MaterialTheme.typography,
-            shapes = MaterialTheme.shapes
-        ) { content() }
+    fun hueDistance(other: Lch): Double {
+        val difference = abs(hue - other.hue)
+        return minOf(difference, 2 * PI - difference)
     }
 }
 
-val ExpressiveSpatialSpring = androidx.compose.animation.core.spring<Float>(
-    dampingRatio = 0.82f,
-    stiffness = 400f
-)
+private fun toLch(color: Int): Lch {
+    val lab = DoubleArray(3)
+    ColorUtils.colorToLAB(color or 0xFF000000.toInt(), lab)
+    return Lch(lab[0], hypot(lab[1], lab[2]), atan2(lab[2], lab[1]))
+}
 
-val ExpressiveEffectsSpring = androidx.compose.animation.core.spring<Float>(
-    dampingRatio = 1.0f,
-    stiffness = 400f
-)
+/** Moves lightness by [step] until [isReadable] accepts the color. Hue stays untouched. */
+private inline fun readable(start: Lch, step: Double, isReadable: (Int) -> Boolean): Int {
+    var candidate = start
+    while (true) {
+        val color = candidate.toColor()
+        val next = candidate.lightness + step
+        if (isReadable(color) || next !in 0.0..100.0) return color
+        candidate = candidate.copy(lightness = next)
+    }
+}
 
-val ExpressiveEffectsColorSpring = androidx.compose.animation.core.spring<Color>(
-    dampingRatio = 1.0f,
-    stiffness = 400f
-)
-
+/** Tints controls with the active palette. An empty [palette] keeps the standard accent. */
 @Composable
-fun AnimatedDynamicThemeProvider(
-    dominantColor: Int?,
-    reducedMotion: Boolean = false,
+fun DynamicThemeProvider(
+    palette: List<Int>,
     content: @Composable () -> Unit
 ) {
-    val targetDynamicColors = if (dominantColor != null) {
-        createDynamicColors(
-            seedColor = dominantColor,
-            basePrimary = MaterialTheme.colorScheme.primary,
-            basePrimaryContainer = MaterialTheme.colorScheme.primaryContainer,
-            basePrimaryFixed = AtelierTheme.colors.primaryFixed,
-            basePrimaryFixedDim = AtelierTheme.colors.primaryFixedDim,
-            baseSurfaceTint = MaterialTheme.colorScheme.surfaceTint,
-            baseSurfaceContainerLow = AtelierTheme.colors.surfaceContainerLow
-        )
-    } else {
-        DynamicThemeColors(
-            primaryShift = MaterialTheme.colorScheme.primary,
-            primaryContainerShift = MaterialTheme.colorScheme.primaryContainer,
-            primaryFixedShift = AtelierTheme.colors.primaryFixed,
-            primaryFixedDimShift = AtelierTheme.colors.primaryFixedDim,
-            surfaceTintShift = MaterialTheme.colorScheme.surfaceTint,
-            surfaceContainerLowShift = AtelierTheme.colors.surfaceContainerLow
-        )
+    val colors = AtelierTheme.colors
+    val scheme = MaterialTheme.colorScheme
+    val accent = remember(palette, colors.isDark) { paletteAccent(palette, colors.isDark) }
+    val accentColors = remember(accent, colors) {
+        if (accent == null) colors else colors.copy(accentFill = accent.fill)
     }
-
-    val animSpec = if (reducedMotion) {
-        androidx.compose.animation.core.snap<Color>()
-    } else {
-        androidx.compose.animation.core.tween<Color>(durationMillis = 600, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-    }
-
-    val animatedPrimary = androidx.compose.animation.animateColorAsState(
-        targetValue = targetDynamicColors.primaryShift,
-        animationSpec = animSpec,
-        label = "animPrimary"
-    ).value
-    val animatedPrimaryContainer = androidx.compose.animation.animateColorAsState(
-        targetValue = targetDynamicColors.primaryContainerShift,
-        animationSpec = animSpec,
-        label = "animPrimaryContainer"
-    ).value
-    val animatedSurfaceTint = androidx.compose.animation.animateColorAsState(
-        targetValue = targetDynamicColors.surfaceTintShift,
-        animationSpec = animSpec,
-        label = "animSurfaceTint"
-    ).value
-    val animatedPrimaryFixed = androidx.compose.animation.animateColorAsState(
-        targetValue = targetDynamicColors.primaryFixedShift,
-        animationSpec = animSpec,
-        label = "animPrimaryFixed"
-    ).value
-    val animatedPrimaryFixedDim = androidx.compose.animation.animateColorAsState(
-        targetValue = targetDynamicColors.primaryFixedDimShift,
-        animationSpec = animSpec,
-        label = "animPrimaryFixedDim"
-    ).value
-    val animatedSurfaceContainerLow = androidx.compose.animation.animateColorAsState(
-        targetValue = targetDynamicColors.surfaceContainerLowShift,
-        animationSpec = animSpec,
-        label = "animSurfaceContainerLow"
-    ).value
-
-    val currentColorScheme = MaterialTheme.colorScheme
-    val animatedColorScheme = remember(
-        animatedPrimary, animatedPrimaryContainer, animatedSurfaceTint, currentColorScheme
-    ) {
-        if (targetDynamicColors.blendFactor > 0f) {
-            currentColorScheme.copy(
-                primary = animatedPrimary,
-                primaryContainer = animatedPrimaryContainer,
-                surfaceTint = animatedSurfaceTint
-            )
+    val accentScheme = remember(accent, scheme) {
+        if (accent == null) {
+            scheme
         } else {
-            currentColorScheme
+            scheme.copy(
+                primary = accent.text,
+                primaryContainer = accent.container,
+                surfaceTint = accent.text
+            )
         }
     }
-
-    val currentAtelierColors = LocalAtelierColors.current
-    val animatedAtelierColors = remember(
-        animatedPrimaryFixed, animatedPrimaryFixedDim, animatedSurfaceContainerLow, currentAtelierColors
-    ) {
-        if (targetDynamicColors.blendFactor > 0f) {
-            currentAtelierColors.copy(
-                primaryFixed = animatedPrimaryFixed,
-                primaryFixedDim = animatedPrimaryFixedDim,
-                surfaceContainerLow = animatedSurfaceContainerLow
-            )
-        } else {
-            currentAtelierColors
-        }
-    }
-
-    val animatedDynamicColors = remember(targetDynamicColors) {
-        targetDynamicColors.copy(
-            primaryShift = animatedPrimary,
-            primaryContainerShift = animatedPrimaryContainer,
-            primaryFixedShift = animatedPrimaryFixed,
-            primaryFixedDimShift = animatedPrimaryFixedDim,
-            surfaceTintShift = animatedSurfaceTint,
-            surfaceContainerLowShift = animatedSurfaceContainerLow
-        )
-    }
-
-    CompositionLocalProvider(
-        LocalDynamicThemeColors provides animatedDynamicColors,
-        LocalAtelierColors provides animatedAtelierColors
-    ) {
+    // Keep one call site for content: a branch would rebuild the screens and restart the camera
+    // whenever the palette turns neutral.
+    CompositionLocalProvider(LocalAtelierColors provides accentColors) {
         MaterialTheme(
-            colorScheme = animatedColorScheme,
+            colorScheme = accentScheme,
             typography = MaterialTheme.typography,
-            shapes = MaterialTheme.shapes
-        ) {
-            content()
-        }
+            shapes = MaterialTheme.shapes,
+            content = content
+        )
     }
 }

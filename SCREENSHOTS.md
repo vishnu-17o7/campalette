@@ -9,10 +9,10 @@ Use a current 1080p or higher Android phone profile and capture:
 1. Live camera with a colorful scene
 2. Captured palette review
 3. Library with several saved studies
-4. Palette editor with a selected harmony seed
+4. Palette editor with a harmony applied
 5. Color detail and related colors
 6. Share and export sheet
-7. Color Vision Preview
+7. Color vision preview
 8. Dark-mode settings
 
 ## Tablet set

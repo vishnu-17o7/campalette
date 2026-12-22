@@ -1,15 +1,12 @@
 package com.vishnu.campalette.ui.components
 
 import android.graphics.Bitmap
-import androidx.annotation.StringRes
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -17,33 +14,19 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.absoluteOffset
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.navigationBars
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -51,128 +34,122 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CameraAlt
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Cancel
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.onClick as semanticsOnClick
-import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-
+import androidx.core.graphics.toColorInt
 import com.vishnu.campalette.PaletteColor
 import com.vishnu.campalette.R
+import com.vishnu.campalette.ui.theme.AtelierShapes
 import com.vishnu.campalette.ui.theme.AtelierTheme
-import com.vishnu.campalette.ui.theme.AtelierDarkPrimary
-import com.vishnu.campalette.ui.theme.AtelierPrimary
 import com.vishnu.campalette.ui.theme.ExpressiveEffectsColorSpring
 import com.vishnu.campalette.ui.theme.ExpressiveEffectsSpring
-import com.vishnu.campalette.ui.theme.ExpressiveSpatialSpring
-import com.vishnu.campalette.ui.theme.LocalDynamicThemeColors
 import com.vishnu.campalette.ui.theme.LocalReducedMotion
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.max
-import kotlin.math.roundToInt
-import kotlin.math.sin
+import com.vishnu.campalette.ui.theme.tabular
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /**
  * App Screens
@@ -195,97 +172,128 @@ fun rememberPressScale(
     )
 }
 
+/** Controls dim slightly as they shrink, so a press still reads when the finger covers them. */
+private fun pressAlpha(scale: Float): Float = 1f - (1f - scale) * 4f
+
+/**
+ * Fixed-height controls stop growing with very large text, because their labels would be cut off.
+ * Body text keeps following the system setting without a limit.
+ */
+@Composable
+internal fun CappedFontScale(maximum: Float = 1.2f, content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    val capped = remember(density, maximum) {
+        Density(density.density, density.fontScale.coerceAtMost(maximum))
+    }
+    CompositionLocalProvider(LocalDensity provides capped, content = content)
+}
+
 /**
  * Shared Utilities
  */
 
-fun Modifier.swipeToDismiss(
-    onDismiss: () -> Unit,
+/**
+ * Stops taps on empty areas from reaching content stacked underneath. A background alone does not:
+ * Compose keeps hit testing siblings until one of them handles pointer input.
+ */
+fun Modifier.blockTouchPassthrough(): Modifier = pointerInput(Unit) {}
+
+/**
+ * Lets [content] slide sideways to reveal a delete action, and calls [onDelete] once it has left.
+ * [content] needs an opaque background of its own.
+ */
+@Composable
+fun SwipeToDelete(
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    dismissThreshold: Float = 0.4f,
-    onRevealChange: (Boolean) -> Unit = {}
-): Modifier = composed {
-    if (!enabled) return@composed this
-
+    content: @Composable () -> Unit
+) {
     val reducedMotion = LocalReducedMotion.current
-    var componentWidth by remember { mutableFloatStateOf(0f) }
-    val offsetX = remember { mutableFloatStateOf(0f) }
+    val latestOnDelete = rememberUpdatedState(onDelete)
     val scope = rememberCoroutineScope()
+    val offsetX = remember { mutableFloatStateOf(0f) }
+    var width by remember { mutableFloatStateOf(1f) }
     val settleJob = remember { object { var job: Job? = null } }
+    val revealed by remember { derivedStateOf { offsetX.floatValue != 0f } }
+    val fromStart by remember { derivedStateOf { offsetX.floatValue > 0f } }
+    val armed by remember { derivedStateOf { abs(offsetX.floatValue) > width * DELETE_THRESHOLD } }
+    val iconScale by animateFloatAsState(
+        targetValue = if (armed) 1.2f else 0.9f,
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.6f, stiffness = 500f),
+        label = "Delete icon"
+    )
 
-    this
-        .onGloballyPositioned { componentWidth = it.size.width.toFloat() }
-        .pointerInput(reducedMotion) {
-            val velocityTracker = VelocityTracker()
-            detectHorizontalDragGestures(
-                onDragStart = {
-                    settleJob.job?.cancel()
-                    velocityTracker.resetTracking()
-                },
-                onDragEnd = {
-                    val width = componentWidth.takeIf { it > 0f } ?: size.width.toFloat().coerceAtLeast(1f)
-                    val current = offsetX.floatValue
-                    val velocityX = velocityTracker.calculateVelocity().x
-                    val threshold = width * dismissThreshold
-                    val projected = if (reducedMotion) {
-                        current
-                    } else {
-                        projectNavigationOffset(current, velocityX, 0.998f)
-                    }
-                    val shouldDismiss = abs(projected) > threshold
-                    val target = when {
-                        !shouldDismiss -> 0f
-                        projected > 0f -> width
-                        else -> -width
-                    }
-                    settleJob.job = scope.launch {
-                        if (reducedMotion) {
-                            offsetX.floatValue = target
-                        } else {
-                            animate(
-                                initialValue = current,
-                                targetValue = target,
-                                initialVelocity = velocityX,
-                                animationSpec = spring(dampingRatio = 0.8f, stiffness = 400f)
-                            ) { value, _ ->
-                                offsetX.floatValue = value
-                            }
-                        }
-                        onRevealChange(shouldDismiss)
-                        if (shouldDismiss) onDismiss()
-                    }
-                },
-                onDragCancel = {
-                    settleJob.job = scope.launch {
-                        val current = offsetX.floatValue
-                        if (reducedMotion) {
-                            offsetX.floatValue = 0f
-                        } else {
-                            animate(
-                                initialValue = current,
-                                targetValue = 0f,
-                                animationSpec = spring(dampingRatio = 0.8f, stiffness = 400f)
-                            ) { value, _ ->
-                                offsetX.floatValue = value
-                            }
-                        }
-                        onRevealChange(false)
-                    }
-                },
-                onHorizontalDrag = { change, dragAmount ->
-                    change.consume()
-                    velocityTracker.addPosition(change.uptimeMillis, change.position)
-                    offsetX.floatValue += dragAmount
-                    onRevealChange(abs(offsetX.floatValue) > 0.5f)
-                }
-            )
+    fun settle(velocity: Float, canDelete: Boolean) {
+        val current = offsetX.floatValue
+        val projected = if (reducedMotion) current else current + velocity * 0.12f
+        val delete = canDelete && abs(projected) > width * DELETE_THRESHOLD
+        val target = if (!delete) 0f else if (projected > 0f) width else -width
+        settleJob.job?.cancel()
+        settleJob.job = scope.launch {
+            if (reducedMotion) {
+                offsetX.floatValue = target
+            } else {
+                animate(
+                    initialValue = current,
+                    targetValue = target,
+                    initialVelocity = velocity,
+                    animationSpec = spring(dampingRatio = 1f, stiffness = 500f, visibilityThreshold = 1f)
+                ) { value, _ -> offsetX.floatValue = value }
+            }
+            if (delete) latestOnDelete.value()
         }
-        .absoluteOffset { IntOffset(offsetX.floatValue.roundToInt(), 0) }
-        .graphicsLayer {
-            val width = componentWidth.takeIf { it > 0f } ?: 1f
-            alpha = 1f - (abs(offsetX.floatValue) / width).coerceIn(0f, 1f)
+    }
+
+    Box(modifier = modifier.clipToBounds().onSizeChanged { width = it.width.toFloat().coerceAtLeast(1f) }) {
+        if (revealed) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(AtelierTheme.colors.destructiveFill)
+                    .padding(horizontal = 24.dp),
+                contentAlignment = if (fromStart) AbsoluteAlignment.CenterLeft else AbsoluteAlignment.CenterRight
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Delete,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = iconScale
+                        scaleY = iconScale
+                    }
+                )
+            }
         }
+        Box(
+            modifier = Modifier
+                .graphicsLayer { translationX = offsetX.floatValue }
+                .then(
+                    if (!enabled) Modifier else Modifier.pointerInput(reducedMotion) {
+                        val tracker = VelocityTracker()
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                settleJob.job?.cancel()
+                                tracker.resetTracking()
+                            },
+                            onDragEnd = { settle(tracker.calculateVelocity().x, canDelete = true) },
+                            onDragCancel = { settle(0f, canDelete = false) },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                offsetX.floatValue += dragAmount
+                                // The row moves with the finger, so track where the finger is on screen.
+                                tracker.addPosition(change.uptimeMillis, Offset(offsetX.floatValue, 0f))
+                            }
+                        )
+                    }
+                )
+        ) {
+            content()
+        }
+    }
 }
+
+private const val DELETE_THRESHOLD = 0.4f
 
 enum class CampaletteWindowSizeClass {
     Compact,
@@ -314,95 +322,9 @@ fun AdaptiveLayout(
     }
 }
 
-@Composable
-fun AdaptiveSheetScaffold(
-    onDismiss: () -> Unit,
-    dismissLabel: String,
-    sheetTitle: String,
-    compactHeightFraction: Float,
-    modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    val sizeClass = LocalWindowSizeClass.current
-    val compactHeight = LocalConfiguration.current.screenHeightDp < 480
-    val compact = sizeClass == CampaletteWindowSizeClass.Compact || compactHeight
-    val safeSides = if (compact) {
-        WindowInsetsSides.Horizontal + WindowInsetsSides.Top
-    } else {
-        WindowInsetsSides.Horizontal + WindowInsetsSides.Vertical
-    }
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(modifier)
-                .background(Color.Black.copy(alpha = 0.38f))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .semantics {
-                        contentDescription = dismissLabel
-                        role = Role.Button
-                    }
-                    .clickable(
-                        role = Role.Button,
-                        onClickLabel = dismissLabel,
-                        onClick = onDismiss
-                    )
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(safeSides))
-            ) {
-                Surface(
-                    modifier = Modifier
-                        .then(
-                            if (compact) {
-                                Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
-                                    .fillMaxHeight(compactHeightFraction)
-                                    .swipeDownToDismiss(onDismiss = onDismiss)
-                            } else {
-                                Modifier
-                                    .align(Alignment.Center)
-                                    .widthIn(max = 560.dp)
-                                    .wrapContentHeight()
-                            }
-                        )
-                        .pointerInput(Unit) { detectTapGestures(onTap = {}) }
-                        .semantics {
-                            paneTitle = sheetTitle
-                            isTraversalGroup = true
-                        },
-                    shape = if (compact) {
-                        RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-                    } else {
-                        RoundedCornerShape(28.dp)
-                    },
-                    color = MaterialTheme.colorScheme.background,
-                    shadowElevation = 18.dp
-                ) {
-                    Column(
-                        modifier = if (compact) Modifier.fillMaxSize() else Modifier.wrapContentHeight(),
-                        content = content
-                    )
-                }
-            }
-        }
-    }
-}
-
 object CampaletteDock {
-    val IslandHeight = 60.dp
+    val IslandHeight = 64.dp
+    val IslandWidth = 270.dp
     val IslandVerticalPadding = 8.dp
     val ContentGap = 36.dp
     val ShutterSize = 76.dp
@@ -423,101 +345,9 @@ fun dockClearance(extraAboveIsland: Dp = CampaletteDock.ContentGap): Dp {
 fun shutterClearance(): Dp =
     dockClearance() + CampaletteDock.ShutterSize + CampaletteDock.ShutterGap
 
-fun Modifier.swipeDownToDismiss(
-    onDismiss: () -> Unit,
-    enabled: Boolean = true,
-    minimumDismissDistance: Dp = 72.dp
-): Modifier = composed {
-    if (!enabled) return@composed this
-    val density = LocalDensity.current
-    val reducedMotion = LocalReducedMotion.current
-    val offsetY = remember { mutableFloatStateOf(0f) }
-    val scope = rememberCoroutineScope()
-    val settleJob = remember { object { var job: Job? = null } }
-    this
-        .pointerInput(reducedMotion, minimumDismissDistance) {
-            val velocityTracker = VelocityTracker()
-            val minDismissPx = with(density) { minimumDismissDistance.toPx() }
-            detectVerticalDragGestures(
-                onDragStart = {
-                    settleJob.job?.cancel()
-                    velocityTracker.resetTracking()
-                },
-                onDragEnd = {
-                    val current = offsetY.floatValue
-                    val velocityY = velocityTracker.calculateVelocity().y
-                    val dismissThreshold = maxOf(minDismissPx, size.height * 0.30f)
-                    val projected = if (reducedMotion) {
-                        current
-                    } else {
-                        projectNavigationOffset(current, velocityY, 0.998f)
-                    }
-                    val fling = !reducedMotion && abs(velocityY) > 800f
-                    val shouldDismiss = if (fling) velocityY > 0f else projected > dismissThreshold
-                    val target = if (shouldDismiss) {
-                        size.height.toFloat().coerceAtLeast(dismissThreshold * 2f)
-                    } else {
-                        0f
-                    }
-                    settleJob.job = scope.launch {
-                        if (reducedMotion) {
-                            offsetY.floatValue = target
-                        } else {
-                            animate(
-                                initialValue = current,
-                                targetValue = target,
-                                initialVelocity = velocityY,
-                                animationSpec = spring(dampingRatio = 0.8f, stiffness = 400f)
-                            ) { value, _ ->
-                                offsetY.floatValue = value
-                            }
-                        }
-                        if (shouldDismiss) onDismiss()
-                    }
-                },
-                onDragCancel = {
-                    settleJob.job = scope.launch {
-                        val current = offsetY.floatValue
-                        if (reducedMotion) {
-                            offsetY.floatValue = 0f
-                        } else {
-                            animate(
-                                initialValue = current,
-                                targetValue = 0f,
-                                animationSpec = spring(dampingRatio = 0.8f, stiffness = 400f)
-                            ) { value, _ ->
-                                offsetY.floatValue = value
-                            }
-                        }
-                    }
-                },
-                onVerticalDrag = { change, dragAmount ->
-                    change.consume()
-                    velocityTracker.addPosition(change.uptimeMillis, change.position)
-                    offsetY.floatValue = (offsetY.floatValue + dragAmount).coerceAtLeast(0f)
-                }
-            )
-        }
-        .offset { IntOffset(0, offsetY.floatValue.roundToInt()) }
-}
-
 /**
  * Typography & Labels
  */
-
-@Composable
-fun AtelierTag(
-    text: String,
-    modifier: Modifier = Modifier,
-    color: Color = MaterialTheme.colorScheme.onSurfaceVariant
-) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelSmall,
-        color = color,
-        modifier = modifier
-    )
-}
 
 @Composable
 fun ValueLabel(
@@ -528,15 +358,14 @@ fun ValueLabel(
     Column(modifier = modifier) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            fontWeight = FontWeight.Medium
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface
         )
     }
 }
@@ -553,10 +382,8 @@ fun SurfaceCard(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = AtelierTheme.colors.surfaceContainerLow,
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp
+        shape = AtelierShapes.card,
+        color = AtelierTheme.colors.card
     ) {
         Column(
             modifier = Modifier.padding(padding),
@@ -577,45 +404,12 @@ fun PrimaryButton(
     enabled: Boolean = true,
     icon: (@Composable () -> Unit)? = null
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val pressScale = rememberPressScale(interactionSource, enabled)
-    val reducedMotion = LocalReducedMotion.current
-    val pressAlpha = if (!enabled) 0.5f else if (!reducedMotion && isPressed) 0.88f else 1f
-
-    val dynamicPrimary = LocalDynamicThemeColors.current.primaryShift
-
-    Row(
-        modifier = modifier
-            .graphicsLayer {
-                scaleX = pressScale.value
-                scaleY = pressScale.value
-                alpha = pressAlpha
-            }
-            .clip(RoundedCornerShape(14.dp))
-            .background(dynamicPrimary)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                enabled = enabled,
-                onClick = onClick,
-                role = Role.Button
-            )
-            .heightIn(min = 50.dp)
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (icon != null) {
-            icon()
-            Spacer(modifier = Modifier.width(8.dp))
-        }
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onPrimary
-        )
-    }
+    val fill by animateColorAsState(
+        targetValue = AtelierTheme.colors.accentFill,
+        animationSpec = if (LocalReducedMotion.current) snap() else tween(300),
+        label = "Button fill"
+    )
+    CapsuleButton(text, onClick, fill, Color.White, modifier, enabled, icon)
 }
 
 @Composable
@@ -625,41 +419,58 @@ fun SecondaryButton(
     modifier: Modifier = Modifier,
     icon: (@Composable () -> Unit)? = null
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val pressScale = rememberPressScale(interactionSource)
-    val reducedMotion = LocalReducedMotion.current
-    val pressAlpha = if (!reducedMotion && isPressed) 0.88f else 1f
+    CapsuleButton(
+        text = text,
+        onClick = onClick,
+        fill = AtelierTheme.colors.buttonFill,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = modifier,
+        enabled = true,
+        icon = icon
+    )
+}
 
+@Composable
+private fun CapsuleButton(
+    text: String,
+    onClick: () -> Unit,
+    fill: Color,
+    contentColor: Color,
+    modifier: Modifier,
+    enabled: Boolean,
+    icon: (@Composable () -> Unit)?
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressScale = rememberPressScale(interactionSource, enabled)
     Row(
         modifier = modifier
             .graphicsLayer {
                 scaleX = pressScale.value
                 scaleY = pressScale.value
-                alpha = pressAlpha
+                alpha = if (enabled) pressAlpha(pressScale.value) else 0.4f
             }
-            .clip(RoundedCornerShape(14.dp))
-            .background(AtelierTheme.colors.surfaceContainer.copy(alpha = 0.86f))
+            .clip(AtelierShapes.control)
+            .background(fill)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
+                enabled = enabled,
                 onClick = onClick,
                 role = Role.Button
             )
             .heightIn(min = 50.dp)
             .padding(horizontal = 20.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.Center,
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (icon != null) {
-            icon()
-            Spacer(modifier = Modifier.width(8.dp))
+        CompositionLocalProvider(LocalContentColor provides contentColor) {
+            icon?.invoke()
+            Text(
+                text = text,
+                style = MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center
+            )
         }
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurface
-        )
     }
 }
 
@@ -671,42 +482,37 @@ fun AtelierTextField(
     modifier: Modifier = Modifier,
     placeholder: String = ""
 ) {
-    Column(modifier = modifier.fillMaxWidth()) {
-        if (label.isNotBlank()) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-        }
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            textStyle = MaterialTheme.typography.bodyLarge.copy(
-                color = MaterialTheme.colorScheme.onSurface
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .semantics { contentDescription = label }
-                .background(
-                    AtelierTheme.colors.surfaceContainer.copy(alpha = 0.82f),
-                    RoundedCornerShape(14.dp)
-                )
-                .heightIn(min = 52.dp)
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            decorationBox = { innerTextField ->
+    val focusManager = LocalFocusManager.current
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.Sentences,
+            imeAction = ImeAction.Done
+        ),
+        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics { contentDescription = label }
+            .background(AtelierTheme.colors.card, AtelierShapes.control)
+            .heightIn(min = 52.dp)
+            .padding(horizontal = 20.dp),
+        decorationBox = { innerTextField ->
+            Box(contentAlignment = Alignment.CenterStart) {
                 if (value.isEmpty()) {
                     Text(
                         text = placeholder,
                         style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 innerTextField()
             }
-        )
-    }
+        }
+    )
 }
 
 @Composable
@@ -716,54 +522,62 @@ fun AppleSearchField(
     placeholder: String,
     modifier: Modifier = Modifier
 ) {
+    val focusManager = LocalFocusManager.current
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(44.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(AtelierTheme.colors.surfaceContainerHigh.copy(alpha = 0.72f))
-            .padding(horizontal = 12.dp),
+            .heightIn(min = 44.dp)
+            .clip(AtelierShapes.control)
+            .background(AtelierTheme.colors.controlFill)
+            .padding(start = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             imageVector = Icons.Rounded.Search,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(20.dp)
         )
-        Spacer(modifier = Modifier.width(8.dp))
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
             singleLine = true,
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
             modifier = Modifier
                 .weight(1f)
+                .padding(start = 8.dp, end = 14.dp)
                 .semantics { contentDescription = placeholder },
             decorationBox = { inner ->
-                if (value.isBlank()) {
-                    Text(
-                        text = placeholder,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
-                    )
+                Box(contentAlignment = Alignment.CenterStart) {
+                    if (value.isEmpty()) {
+                        Text(
+                            text = placeholder,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    inner()
                 }
-                inner()
             }
         )
         if (value.isNotEmpty()) {
             Box(
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
-                    .clickable { onValueChange("") },
+                    .clickable(role = Role.Button) { onValueChange("") },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Close,
+                    imageVector = Icons.Rounded.Cancel,
                     contentDescription = stringResource(R.string.clear_search),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(17.dp)
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
@@ -785,10 +599,10 @@ fun SegmentedControl(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(48.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(AtelierTheme.colors.surfaceContainerHighest.copy(alpha = 0.52f))
-            .padding(2.dp)
+            .height(44.dp)
+            .clip(AtelierShapes.control)
+            .background(AtelierTheme.colors.controlFill)
+            .padding(3.dp)
             .selectableGroup()
     ) {
         val itemWidthPx = with(density) { maxWidth.toPx() } / options.size.coerceAtLeast(1)
@@ -817,14 +631,13 @@ fun SegmentedControl(
             releaseVelocityPx = 0f
         }
 
-        val visualOffsetPx = if (isDragging) dragOffsetPx else pillOffset.value
         Box(
             modifier = Modifier
-                .offset { IntOffset(visualOffsetPx.roundToInt(), 0) }
+                .offset { IntOffset((if (isDragging) dragOffsetPx else pillOffset.value).roundToInt(), 0) }
                 .width(with(density) { itemWidthPx.toDp() })
                 .fillMaxHeight()
-                .shadow(1.dp, RoundedCornerShape(8.dp), clip = false)
-                .background(AtelierTheme.colors.surfaceContainerLowest, RoundedCornerShape(8.dp))
+                .shadow(2.dp, AtelierShapes.control, clip = false)
+                .background(AtelierTheme.colors.segmentSelected, AtelierShapes.control)
         )
 
         val dragState = rememberDraggableState { delta ->
@@ -904,13 +717,16 @@ fun SegmentedControl(
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = labelColor,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1
-                    )
+                    CappedFontScale(if (options.size > 3) 1f else 1.2f) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = labelColor,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -939,7 +755,7 @@ fun AtelierToggle(
         if (checked) R.string.toggle_state_on else R.string.toggle_state_off
     )
     val trackColor by animateColorAsState(
-        targetValue = if (checked) Color(0xFF34C759) else AtelierTheme.colors.surfaceContainerHighest,
+        targetValue = if (checked) AtelierTheme.colors.toggleOn else AtelierTheme.colors.toggleOff,
         animationSpec = if (reducedMotion) snap() else ExpressiveEffectsColorSpring,
         label = "Track"
     )
@@ -983,13 +799,20 @@ fun AtelierToggle(
                     val tracker = VelocityTracker()
                     tracker.addPosition(down.uptimeMillis, down.position)
                     var dragged = false
+                    var scrolled = false
                     var current = thumbPx.value
                     val slop = viewConfiguration.touchSlop
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull() ?: break
                         if (!change.pressed) {
-                            if (dragged) change.consume()
+                            // Consume taps too, or a clickable row around the toggle fires again.
+                            if (!scrolled) change.consume()
+                            break
+                        }
+                        if (!dragged && abs(change.position.y - down.position.y) > slop) {
+                            // The finger is scrolling the list, not pressing the toggle.
+                            scrolled = true
                             break
                         }
                         tracker.addPosition(change.uptimeMillis, change.position)
@@ -1010,6 +833,7 @@ fun AtelierToggle(
                         }
                     }
                     held = false
+                    if (scrolled) return@awaitEachGesture
                     if (!dragged) {
                         latestOnCheckedChange.value(!latestChecked.value)
                     } else {
@@ -1043,162 +867,79 @@ fun AtelierToggle(
                         scaleX = stretch
                         scaleY = 1f
                     }
-                    .clip(CircleShape)
-                    .background(Color.White)
+                    .shadow(2.dp, CircleShape, clip = false)
+                    .background(Color.White, CircleShape)
             )
         }
     }
 }
 
 /**
- * Color Swatches & Palettes
+ * Palettes
  */
 
-@OptIn(ExperimentalFoundationApi::class)
+/** Library grid cell. The colors fill the top of the card, since they are what people look for. */
 @Composable
-fun ColorSwatch(
-    color: Color,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    size: Dp = 56.dp,
-    label: String? = null,
-    onLongClick: (() -> Unit)? = null,
-    entryDelay: Int = 0
-) {
-    val reducedMotion = LocalReducedMotion.current
-
-    val scale by animateFloatAsState(
-        targetValue = if (selected && !reducedMotion) 1.04f else 1f,
-        animationSpec = if (reducedMotion) snap() else ExpressiveEffectsSpring,
-        label = "SwatchScale"
-    )
-
-    val ringWidth by animateDpAsState(
-        targetValue = if (selected) 3.dp else 0.dp,
-        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.8f, stiffness = 300f),
-        label = "Ring"
-    )
-
-    val dynamicPrimary = LocalDynamicThemeColors.current.primaryShift
-    val swatchDescription = label?.let { stringResource(R.string.color_named, it) }
-        ?: stringResource(R.string.color_swatch)
-    val swatchState = stringResource(
-        if (selected) R.string.swatch_state_selected else R.string.swatch_state_not_selected
-    )
-
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier.width(size + 12.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(size)
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                }
-                .drawBehind {
-                    if (ringWidth > 0.dp) {
-                        drawCircle(
-                            color = dynamicPrimary,
-                            radius = (size.toPx() / 2f) + 6.dp.toPx(),
-                            style = Stroke(width = ringWidth.toPx())
-                        )
-                    }
-                }
-                .clip(RoundedCornerShape(14.dp))
-                .background(color)
-                .semantics {
-                    role = Role.Button
-                    contentDescription = swatchDescription
-                    stateDescription = swatchState
-                }
-                .combinedClickable(
-                    onClick = onClick,
-                    onLongClick = onLongClick
-                )
-        )
-        if (label != null) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-@Composable
-fun PaletteListCard(
+fun PaletteGridCard(
     title: String,
+    subtitle: String,
     swatches: List<PaletteColor>,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    subtitle: String? = null,
-    isFavorite: Boolean = false,
-    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(16.dp)
+    isSaved: Boolean,
+    modifier: Modifier = Modifier
 ) {
     val swatchDescription = stringResource(
         R.string.accessibility_palette_colors,
-        swatches.take(6).joinToString(separator = ", ") { it.hexCode }
+        swatches.joinToString(separator = ", ") { it.hexCode }
     )
-    Surface(
+    val interactionSource = remember { MutableInteractionSource() }
+    val highlight = rememberRowHighlight(interactionSource)
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
-        shape = shape,
-        color = AtelierTheme.colors.surfaceContainerLowest.copy(alpha = 0.94f),
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (subtitle != null) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                if (isFavorite) {
-                    Icon(
-                        imageVector = Icons.Rounded.Favorite,
-                        contentDescription = stringResource(R.string.favorite),
-                        tint = LocalDynamicThemeColors.current.primaryShift,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+            .background(AtelierTheme.colors.card)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
+            )
+            .drawWithContent {
+                drawContent()
+                drawRect(highlight.value)
             }
-            Spacer(modifier = Modifier.height(12.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .semantics { contentDescription = swatchDescription }
-            ) {
-                swatches.take(6).forEach { pc ->
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .background(Color(pc.color))
+    ) {
+        PaletteStrip(
+            colors = swatches,
+            shape = RectangleShape,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(104.dp)
+                .semantics { contentDescription = swatchDescription }
+        )
+        Column(modifier = Modifier.padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 12.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (isSaved) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bookmark,
+                        contentDescription = stringResource(R.string.library_filter_saved),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
@@ -1226,11 +967,21 @@ fun BottomBar(
     val layoutDirection = LocalLayoutDirection.current
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val useDarkGlass = isDark || useCameraGlass
-    val glassBase = if (useDarkGlass) Color.Black else Color.White
-    val dockBorderColor = if (useDarkGlass) {
-        Color(0xFFE1E7F0).copy(alpha = 0.28f)
-    } else {
-        Color.White.copy(alpha = 0.60f)
+    // On a black page the bar is a step lighter, so it reads as a surface and not just an outline.
+    val glassBase = when {
+        useCameraGlass -> Color.Black
+        isDark -> Color(0xFF1E1E20)
+        else -> Color.White
+    }
+    // One hairline that catches light at the top edge, like the rim of a piece of glass.
+    val dockEdge = remember(useDarkGlass) {
+        Brush.verticalGradient(
+            if (useDarkGlass) {
+                listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.10f))
+            } else {
+                listOf(Color.White.copy(alpha = 0.90f), Color.Black.copy(alpha = 0.08f))
+            }
+        )
     }
     val glassFill = glassBase.copy(alpha = if (useDarkGlass) 0.58f else 0.72f)
     val glassStyle = remember(useDarkGlass, glassBase) {
@@ -1247,13 +998,13 @@ fun BottomBar(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
-        val dockShape = RoundedCornerShape(30.dp)
+        val dockShape = CircleShape
         BoxWithConstraints(
             modifier = Modifier
-                .widthIn(max = 252.dp)
+                .widthIn(max = CampaletteDock.IslandWidth)
                 .fillMaxWidth()
-                .height(60.dp)
-                .shadow(if (useDarkGlass) 4.dp else 4.dp, dockShape, clip = false)
+                .height(CampaletteDock.IslandHeight)
+                .shadow(4.dp, dockShape, clip = false)
                 .clip(dockShape)
                 .background(glassFill)
                 .hazeEffect(
@@ -1262,33 +1013,16 @@ fun BottomBar(
                 ) {
                     noiseFactor = 0.04f
                 }
-                .drawBehind {
-                    drawRoundRect(
-                        brush = Brush.linearGradient(
-                            listOf(
-                                Color.White.copy(alpha = if (useDarkGlass) 0.34f else 0.68f),
-                                Color.White.copy(alpha = if (useDarkGlass) 0.08f else 0.10f)
-                            )
-                        ),
-                        cornerRadius = CornerRadius(30.dp.toPx()),
-                        style = Stroke(width = 0.75.dp.toPx())
-                    )
-                }
-                .border(
-                    width = if (useDarkGlass) 1.dp else 0.75.dp,
-                    color = dockBorderColor,
-                    shape = dockShape
-                )
+                .border(width = 0.75.dp, brush = dockEdge, shape = dockShape)
                 .testTag("bottom_navigation_island"),
             contentAlignment = Alignment.CenterStart
         ) {
             val density = LocalDensity.current
-            val horizontalInset = 4.dp
-            val indicatorInset = 2.dp
-            val itemWidth = (maxWidth - horizontalInset * 2) / destinations.size
+            // The pill keeps the same distance to the bar on every side, so their curves run parallel.
+            val pillInset = 4.dp
+            val itemWidth = (maxWidth - pillInset * 2) / destinations.size
             val itemWidthPx = with(density) { itemWidth.toPx() }
-            val minimumAnchorPx = with(density) { (horizontalInset + indicatorInset).toPx() }
-            val indicatorWidth = itemWidth - indicatorInset * 2
+            val minimumAnchorPx = with(density) { pillInset.toPx() }
             fun anchorFor(logicalIndex: Int): Float =
                 minimumAnchorPx + logicalIndex * itemWidthPx
 
@@ -1346,16 +1080,13 @@ fun BottomBar(
             } else {
                 selectedIndex
             }
-            val navigationAccent = if (useDarkGlass) AtelierDarkPrimary else AtelierPrimary
-            val indicatorColor = if (useDarkGlass) {
-                Color.White.copy(alpha = 0.16f)
-            } else {
-                navigationAccent.copy(alpha = 0.13f)
-            }
-            val indicatorBorder = if (useDarkGlass) {
-                Color.White.copy(alpha = 0.14f)
-            } else {
-                navigationAccent.copy(alpha = 0.10f)
+            // Over the camera the scene can be any color, so the active tab is plain white there.
+            val navigationAccent = if (useCameraGlass) Color.White else MaterialTheme.colorScheme.primary
+            // Kept light, because the colored label has to stay readable on top of it.
+            val indicatorColor = when {
+                useCameraGlass -> Color.White.copy(alpha = 0.20f)
+                isDark -> Color.White.copy(alpha = 0.11f)
+                else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.055f)
             }
             val inactiveColor = if (useDarkGlass) {
                 Color.White.copy(alpha = 0.78f)
@@ -1369,22 +1100,22 @@ fun BottomBar(
                         val x = if (isDragging) dragOffsetPx else indicatorOffset.value
                         IntOffset(x.roundToInt(), 0)
                     }
-                    .width(indicatorWidth)
-                    .height(48.dp)
+                    .width(itemWidth)
+                    .fillMaxHeight()
+                    .padding(vertical = pillInset)
                     .graphicsLayer {
                         val dragScale = if (isDragging && !reducedMotion) 1.035f else 1f
                         scaleX = dragScale
                         scaleY = dragScale
                     }
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(CircleShape)
                     .background(indicatorColor)
-                    .border(0.75.dp, indicatorBorder, RoundedCornerShape(24.dp))
             )
 
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = horizontalInset)
+                    .padding(horizontal = pillInset)
                     .draggable(
                         state = dragState,
                         orientation = Orientation.Horizontal,
@@ -1413,7 +1144,7 @@ fun BottomBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 BottomBarItem(
-                    icon = { Icon(Icons.Rounded.PhotoLibrary, null) },
+                    icon = Icons.Rounded.PhotoLibrary,
                     label = stringResource(R.string.bottom_nav_library),
                     selected = currentScreen == AppScreen.History,
                     visuallyActive = visuallyActiveIndex == 0,
@@ -1424,7 +1155,7 @@ fun BottomBar(
                 )
 
                 BottomBarItem(
-                    icon = { Icon(Icons.Rounded.CameraAlt, null) },
+                    icon = Icons.Rounded.CameraAlt,
                     label = stringResource(R.string.bottom_nav_camera),
                     selected = currentScreen == AppScreen.Live,
                     visuallyActive = visuallyActiveIndex == 1,
@@ -1435,7 +1166,7 @@ fun BottomBar(
                 )
 
                 BottomBarItem(
-                    icon = { Icon(Icons.Rounded.Settings, null) },
+                    icon = Icons.Rounded.Settings,
                     label = stringResource(R.string.bottom_nav_settings),
                     selected = currentScreen == AppScreen.Settings,
                     visuallyActive = visuallyActiveIndex == 2,
@@ -1466,7 +1197,7 @@ private fun resistedNavigationOffset(
     else -> proposed
 }
 
-private fun rubberBandDistance(
+internal fun rubberBandDistance(
     overshoot: Float,
     dimension: Float,
     constant: Float = 0.55f
@@ -1478,7 +1209,7 @@ private fun rubberBandDistance(
 
 @Composable
 private fun BottomBarItem(
-    icon: @Composable () -> Unit,
+    icon: ImageVector,
     label: String,
     selected: Boolean,
     visuallyActive: Boolean,
@@ -1503,6 +1234,7 @@ private fun BottomBarItem(
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
         modifier = modifier
             .fillMaxHeight()
             .clearAndSetSemantics {
@@ -1526,26 +1258,24 @@ private fun BottomBarItem(
                 scaleX = pressScale
                 scaleY = pressScale
             }
-            .padding(vertical = 6.dp)
+            // The label keeps room for letters that hang below the line. Without this, the group
+            // is centered by its boxes but looks too high.
+            .padding(top = 1.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(width = 40.dp, height = 26.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            androidx.compose.runtime.CompositionLocalProvider(
-                androidx.compose.material3.LocalContentColor provides color
-            ) {
-                icon()
-            }
-        }
-        Spacer(modifier = Modifier.height(1.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = color,
-            maxLines = 1
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = color,
+            modifier = Modifier.size(24.dp)
         )
+        CappedFontScale {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = color,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -1554,10 +1284,9 @@ fun CaptureProgress(modifier: Modifier = Modifier) {
     val reducedMotion = LocalReducedMotion.current
     val findingColors = stringResource(R.string.finding_colors)
     val rotation = if (reducedMotion) {
-        0f
+        null
     } else {
-        val infiniteTransition = rememberInfiniteTransition(label = "Capture spinner")
-        infiniteTransition.animateFloat(
+        rememberInfiniteTransition(label = "Capture spinner").animateFloat(
             initialValue = 0f,
             targetValue = 360f,
             animationSpec = infiniteRepeatable(
@@ -1565,7 +1294,7 @@ fun CaptureProgress(modifier: Modifier = Modifier) {
                 repeatMode = RepeatMode.Restart
             ),
             label = "Spinner rotation"
-        ).value
+        )
     }
 
     Box(
@@ -1581,7 +1310,7 @@ fun CaptureProgress(modifier: Modifier = Modifier) {
         Canvas(
             modifier = Modifier
                 .size(22.dp)
-                .graphicsLayer { rotationZ = rotation }
+                .graphicsLayer { rotationZ = rotation?.value ?: 0f }
         ) {
             val stroke = Stroke(width = 2.25.dp.toPx(), cap = StrokeCap.Round)
             drawArc(
@@ -1618,125 +1347,106 @@ private fun fillCenterBitmapCoord(
     scale: Float
 ): Float = (touch + (bitmapSize * scale - container) / 2f) / scale
 
+private val LoupeRadius = 56.dp
+private val LoupeRingWidth = 7.dp
+private const val LOUPE_ZOOM = 3f
+
+/**
+ * Magnifies the pixels under the finger. The ring takes on the color being sampled, so it can be
+ * judged at a larger size than the few pixels in the middle.
+ */
 @Composable
 fun MagnifierLoupe(
     bitmap: Bitmap,
     touchPoint: Offset,
     containerSize: IntSize,
     modifier: Modifier = Modifier,
-    hexCode: String = "",
-    tempMode: String = ""
+    hexCode: String = ""
 ) {
-    val magnifierRadiusDp = 48.dp
-    val zoomFactor = 2f
     val srcRect = remember { android.graphics.Rect() }
     val destRect = remember { android.graphics.Rect() }
+    val sampled = remember(hexCode) {
+        runCatching { Color(hexCode.toColorInt()) }.getOrDefault(Color.White)
+    }
 
-    Box(
-        modifier = modifier.offset {
-            val radiusPx = magnifierRadiusDp.toPx()
-            val diameterPx = radiusPx * 2f
-            val fingerGapPx = 32.dp.toPx()
-            val hexOverflowPx = if (hexCode.isNotEmpty()) 12.dp.toPx() else 0f
-            val maxX = (containerSize.width - diameterPx).coerceAtLeast(0f)
-            val maxY = (containerSize.height - diameterPx - hexOverflowPx).coerceAtLeast(0f)
-            IntOffset(
-                x = (touchPoint.x - radiusPx).coerceIn(0f, maxX).roundToInt(),
-                y = (touchPoint.y - diameterPx - fingerGapPx).coerceIn(0f, maxY).roundToInt()
-            )
-        }
-    ) {
-        Box(
-            modifier = Modifier
-                .size(magnifierRadiusDp * 2)
-                .shadow(8.dp, CircleShape)
-                .clip(CircleShape)
-                .background(Color.White)
-                .drawBehind {
-                    if (containerSize.width == 0 || containerSize.height == 0 ||
-                        bitmap.width == 0 || bitmap.height == 0
-                    ) {
-                        return@drawBehind
-                    }
-                    val scale = fillCenterScale(containerSize, bitmap.width, bitmap.height)
-                    val mappedX = fillCenterBitmapCoord(
-                        touchPoint.x,
-                        containerSize.width,
-                        bitmap.width,
-                        scale
-                    )
-                    val mappedY = fillCenterBitmapCoord(
-                        touchPoint.y,
-                        containerSize.height,
-                        bitmap.height,
-                        scale
-                    )
-                    val magnifierRadiusPx = magnifierRadiusDp.toPx()
-                    val sampleRadius = magnifierRadiusPx / zoomFactor / scale
-                    val srcLeft = mappedX - sampleRadius
-                    val srcTop = mappedY - sampleRadius
-                    val srcRight = mappedX + sampleRadius
-                    val srcBottom = mappedY + sampleRadius
-                    val srcSpan = sampleRadius * 2f
-                    val destSize = magnifierRadiusPx * 2f
-                    val clampedLeft = srcLeft.coerceAtLeast(0f)
-                    val clampedTop = srcTop.coerceAtLeast(0f)
-                    val clampedRight = srcRight.coerceAtMost(bitmap.width.toFloat())
-                    val clampedBottom = srcBottom.coerceAtMost(bitmap.height.toFloat())
-                    if (clampedLeft < clampedRight && clampedTop < clampedBottom) {
-                        srcRect.set(
-                            clampedLeft.toInt(),
-                            clampedTop.toInt(),
-                            clampedRight.toInt(),
-                            clampedBottom.toInt()
-                        )
-                        destRect.set(
-                            ((clampedLeft - srcLeft) / srcSpan * destSize).roundToInt(),
-                            ((clampedTop - srcTop) / srcSpan * destSize).roundToInt(),
-                            ((clampedRight - srcLeft) / srcSpan * destSize).roundToInt(),
-                            ((clampedBottom - srcTop) / srcSpan * destSize).roundToInt()
-                        )
-                        if (srcRect.width() > 0 && srcRect.height() > 0) {
-                            drawContext.canvas.nativeCanvas.drawBitmap(
-                                bitmap,
-                                srcRect,
-                                destRect,
-                                null
-                            )
-                        }
-                    }
-
-                    drawLine(
-                        color = Color.White.copy(alpha = 0.5f),
-                        start = Offset(magnifierRadiusPx, magnifierRadiusPx - 10.dp.toPx()),
-                        end = Offset(magnifierRadiusPx, magnifierRadiusPx + 10.dp.toPx()),
-                        strokeWidth = 3f
-                    )
-                    drawLine(
-                        color = Color.White.copy(alpha = 0.5f),
-                        start = Offset(magnifierRadiusPx - 10.dp.toPx(), magnifierRadiusPx),
-                        end = Offset(magnifierRadiusPx + 10.dp.toPx(), magnifierRadiusPx),
-                        strokeWidth = 3f
-                    )
-                }
-        )
-
-        if (hexCode.isNotEmpty()) {
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .offset(y = 12.dp),
-                shape = RoundedCornerShape(8.dp),
-                color = AtelierTheme.colors.surfaceContainerHighest,
-                shadowElevation = 2.dp
-            ) {
-                Text(
-                    text = hexCode,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                )
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = modifier
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                val gap = 36.dp.roundToPx()
+                val x = (touchPoint.x.roundToInt() - placeable.width / 2)
+                    .coerceIn(0, (containerSize.width - placeable.width).coerceAtLeast(0))
+                val y = (touchPoint.y.roundToInt() - placeable.height - gap)
+                    .coerceIn(0, (containerSize.height - placeable.height).coerceAtLeast(0))
+                layout(placeable.width, placeable.height) { placeable.place(x, y) }
             }
+            .padding(8.dp)
+    ) {
+        Canvas(
+            modifier = Modifier
+                .size(LoupeRadius * 2)
+                .shadow(14.dp, CircleShape)
+                .clip(CircleShape)
+                .background(Color.Black)
+        ) {
+            if (containerSize.width == 0 || containerSize.height == 0 ||
+                bitmap.width == 0 || bitmap.height == 0
+            ) {
+                return@Canvas
+            }
+            val scale = fillCenterScale(containerSize, bitmap.width, bitmap.height)
+            val mappedX = fillCenterBitmapCoord(touchPoint.x, containerSize.width, bitmap.width, scale)
+            val mappedY = fillCenterBitmapCoord(touchPoint.y, containerSize.height, bitmap.height, scale)
+            val radius = size.width / 2f
+            val sampleRadius = radius / LOUPE_ZOOM / scale
+            val left = mappedX - sampleRadius
+            val top = mappedY - sampleRadius
+            val span = sampleRadius * 2f
+            srcRect.set(
+                left.coerceAtLeast(0f).toInt(),
+                top.coerceAtLeast(0f).toInt(),
+                (left + span).coerceAtMost(bitmap.width.toFloat()).toInt(),
+                (top + span).coerceAtMost(bitmap.height.toFloat()).toInt()
+            )
+            if (srcRect.width() > 0 && srcRect.height() > 0) {
+                destRect.set(
+                    ((srcRect.left - left) / span * size.width).roundToInt(),
+                    ((srcRect.top - top) / span * size.width).roundToInt(),
+                    ((srcRect.right - left) / span * size.width).roundToInt(),
+                    ((srcRect.bottom - top) / span * size.width).roundToInt()
+                )
+                drawContext.canvas.nativeCanvas.drawBitmap(bitmap, srcRect, destRect, null)
+            }
+
+            val ring = LoupeRingWidth.toPx()
+            val hairline = 1.dp.toPx()
+            drawCircle(sampled, radius = radius - ring / 2f, style = Stroke(ring))
+            drawCircle(Color.White, radius = radius - hairline / 2f, style = Stroke(hairline))
+            drawCircle(
+                color = Color.White.copy(alpha = 0.7f),
+                radius = radius - ring - hairline / 2f,
+                style = Stroke(hairline)
+            )
+
+            val reticle = 10.dp.toPx()
+            val corner = Offset(center.x - reticle / 2f, center.y - reticle / 2f)
+            val reticleSize = Size(reticle, reticle)
+            val rounding = CornerRadius(2.dp.toPx())
+            drawRoundRect(Color.Black.copy(alpha = 0.5f), corner, reticleSize, rounding, Stroke(3.dp.toPx()))
+            drawRoundRect(Color.White, corner, reticleSize, rounding, Stroke(1.5.dp.toPx()))
+        }
+        if (hexCode.isNotEmpty()) {
+            Text(
+                text = hexCode,
+                style = MaterialTheme.typography.labelLarge.tabular(),
+                color = Color.White,
+                modifier = Modifier
+                    .clip(AtelierShapes.control)
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
+            )
         }
     }
 }
