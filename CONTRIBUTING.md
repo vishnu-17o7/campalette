@@ -63,7 +63,7 @@ Feature requests are welcome! Please include:
 ### Prerequisites
 - Android Studio Hedgehog or later
 - JDK 17+
-- Android SDK 34
+- Android SDK 36
 - Git
 
 ### Setup Steps
