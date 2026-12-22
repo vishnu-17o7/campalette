@@ -1,6 +1,6 @@
 # Campalette Terms of Use
 
-Last updated: September 5, 2026
+Last updated: December 22, 2026
 
 These terms apply when you install or use Campalette on an Android device.
 
