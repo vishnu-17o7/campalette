@@ -9,10 +9,14 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
+import android.util.Log
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -74,7 +78,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -86,6 +89,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.graphics.createBitmap
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
@@ -98,11 +102,15 @@ import com.vishnu.campalette.MainActivity
 import com.vishnu.campalette.PaletteColor
 import com.vishnu.campalette.PaletteStudy
 import com.vishnu.campalette.R
+import com.vishnu.campalette.data.PalettePhoto
+import com.vishnu.campalette.data.PhotoStore
 import com.vishnu.campalette.data.ThemeMode
 import com.vishnu.campalette.ui.HarmonyMode
 import com.vishnu.campalette.ui.components.AppScreen
 import com.vishnu.campalette.ui.components.AtelierToastHost
 import com.vishnu.campalette.ui.components.CampaletteWindowSizeClass
+import com.vishnu.campalette.ui.components.CaptureProgress
+import com.vishnu.campalette.ui.components.LocalPhotoStore
 import com.vishnu.campalette.ui.components.LocalWindowSizeClass
 import com.vishnu.campalette.ui.components.blockTouchPassthrough
 import com.vishnu.campalette.ui.components.dockClearance
@@ -115,6 +123,7 @@ import com.vishnu.campalette.ui.screens.PaletteEditorScreen
 import com.vishnu.campalette.ui.screens.PaletteLibraryScreen
 import com.vishnu.campalette.ui.screens.SettingsScreen
 import com.vishnu.campalette.ui.screens.ShareExportSheet
+import com.vishnu.campalette.ui.state.LibraryNotice
 import com.vishnu.campalette.ui.state.PaletteViewModel
 import com.vishnu.campalette.ui.state.SettingsUiState
 import com.vishnu.campalette.ui.theme.AtelierShapes
@@ -124,6 +133,7 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.util.concurrent.ExecutorService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -189,8 +199,22 @@ fun AppShell(
     val paletteViewModel: PaletteViewModel = viewModel()
     val workspace by paletteViewModel.workspace.collectAsStateWithLifecycle()
     val libraryState by paletteViewModel.library.collectAsStateWithLifecycle()
-    var capturedImage by remember { mutableStateOf<Bitmap?>(null) }
+    /** The stored copy of [capturedImage], which palettes made from it refer to. */
+    var capturedPhoto by rememberSaveable(stateSaver = palettePhotoSaver()) { mutableStateOf<PalettePhoto?>(null) }
+    // Turning the phone starts the screen over, and the photo under review comes back with it.
+    var capturedImage by remember {
+        mutableStateOf(capturedPhoto?.let { paletteViewModel.photos.cached(it, PhotoStore.Detail.Full) })
+    }
+    LaunchedEffect(Unit) {
+        val photo = capturedPhoto ?: return@LaunchedEffect
+        if (capturedImage != null) return@LaunchedEffect
+        val image = paletteViewModel.photos.load(photo, PhotoStore.Detail.Full)
+        // A new photo may have arrived in the meantime.
+        if (capturedPhoto != photo || capturedImage != null) return@LaunchedEffect
+        if (image != null) capturedImage = image else capturedPhoto = null
+    }
     var isCapturing by remember { mutableStateOf(false) }
+    var runningImports by remember { mutableIntStateOf(0) }
     val liveSampleSession = remember { LiveSampleSession() }
     var previewSize by remember { mutableStateOf(IntSize.Zero) }
     var selectedColorDetails by rememberSaveable(stateSaver = paletteColorSaver()) { mutableStateOf<PaletteColor?>(null) }
@@ -260,53 +284,69 @@ fun AppShell(
     val activeEditorColor = workingPalette.firstOrNull { it.hexCode == workspace.selectedHex }
         ?: workingPalette.firstOrNull()
 
-    DisposableEffect(capturedImage) {
-        val ownedBitmap = capturedImage
-        onDispose {
-            ownedBitmap?.takeUnless(Bitmap::isRecycled)?.recycle()
+    suspend fun importPhoto(uri: Uri, source: String) {
+        runningImports++
+        try {
+            val image = withContext(Dispatchers.IO) { decodeBitmap(context, uri) }
+            val extracted = withContext(Dispatchers.Default) {
+                AtelierData.extractColorPalette(activity, image, settingsState.paletteColorCount)
+                    .withoutDuplicateColors()
+            }
+            check(extracted.isNotEmpty()) { "No colors could be extracted from the image." }
+            val importName = paletteViewModel.uniqueStudyName(
+                activity.getString(R.string.capture_name, AtelierData.timestampLabel())
+            )
+            val photo = paletteViewModel.photos.hold(image)
+            val study = AtelierData.createCapturedStudy(importName, extracted, source, photo)
+            liveSampleSession.clear()
+            capturedImage = image
+            capturedPhoto = photo
+            paletteViewModel.replaceWorkspace(
+                palette = extracted,
+                name = importName,
+                source = source,
+                latestCapturedStudy = study
+            )
+            paletteViewModel.recordHistory(study)
+            haptics.perform(AtelierHapticEvent.GalleryImport)
+        } catch (error: Throwable) {
+            if (error is CancellationException) throw error
+            Log.w("Campalette", "Could not import a photo", error)
+            haptics.perform(AtelierHapticEvent.Error)
+            scope.launch { snackbarHostState.showNow(activity.getString(R.string.gallery_import_error)) }
+        } finally {
+            runningImports--
         }
     }
 
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val result = runCatching {
-                    val bitmap = withContext(Dispatchers.IO) { decodeBitmap(context, uri) }
-                    val displayBitmap = withContext(Dispatchers.Default) { AtelierData.downscaleBitmap(bitmap, 1080) }
-                    if (displayBitmap !== bitmap) bitmap.recycle()
-                    try {
-                        val extracted = withContext(Dispatchers.Default) {
-                            AtelierData.extractColorPalette(activity, displayBitmap, settingsState.paletteColorCount)
-                                .withoutDuplicateColors()
-                        }
-                        check(extracted.isNotEmpty()) { "No colors could be extracted from the image." }
-                        displayBitmap to extracted
-                    } catch (error: Throwable) {
-                        displayBitmap.recycle()
-                        throw error
-                    }
-                }
-                result.onSuccess { (displayBitmap, extracted) ->
-                    val importName = paletteViewModel.uniqueStudyName(
-                        activity.getString(R.string.capture_name, AtelierData.timestampLabel())
-                    )
-                    val source = activity.getString(R.string.source_gallery_import)
-                    val study = AtelierData.createCapturedStudy(importName, extracted, source)
-                    capturedImage = displayBitmap
-                    paletteViewModel.replaceWorkspace(
-                        palette = extracted,
-                        name = importName,
-                        source = source,
-                        latestCapturedStudy = study
-                    )
-                    paletteViewModel.recordHistory(study)
-                    haptics.perform(AtelierHapticEvent.GalleryImport)
-                }.onFailure { error ->
-                    if (error is CancellationException) throw error
-                    haptics.perform(AtelierHapticEvent.Error)
-                    snackbarHostState.showNow(activity.getString(R.string.gallery_import_error))
-                }
+        if (uri != null) scope.launch { importPhoto(uri, activity.getString(R.string.source_gallery_import)) }
+    }
+
+    // A photo sent from another app goes straight to its palette, whatever was open before.
+    val sharedPhoto by activity.sharedPhoto.collectAsStateWithLifecycle()
+    LaunchedEffect(sharedPhoto) {
+        val uri = sharedPhoto ?: return@LaunchedEffect
+        if (currentScreen == AppScreen.Editor) paletteViewModel.keepWorkspace(AtelierData.timestampLabel())
+        showShareSheet = false
+        showColorBlindness = false
+        selectedColorDetails = null
+        currentScreen = AppScreen.Live
+        importPhoto(uri, activity.getString(R.string.source_shared_photo))
+        activity.sharedPhoto.compareAndSet(uri, null)
+    }
+
+    LaunchedEffect(paletteViewModel) {
+        paletteViewModel.notices.collect { notice ->
+            val message = when (notice) {
+                LibraryNotice.Repaired -> R.string.library_repaired
+                LibraryNotice.Incomplete -> R.string.library_incomplete
+                LibraryNotice.SaveFailed -> R.string.library_save_failed
+                LibraryNotice.PhotoFailed -> R.string.photo_save_failed
             }
+            if (notice != LibraryNotice.Repaired) haptics.perform(AtelierHapticEvent.Error)
+            // Collected in its own coroutine, so a later notice replaces this one right away.
+            launch { snackbarHostState.showNow(activity.getString(message)) }
         }
     }
 
@@ -317,7 +357,8 @@ fun AppShell(
         val savedStudy = AtelierData.createCapturedStudy(
             name = resolvedName,
             colors = cleanedColors,
-            source = study.source.ifBlank { activity.getString(R.string.current_palette_source) }
+            source = study.source.ifBlank { activity.getString(R.string.current_palette_source) },
+            photo = study.photo
         )
         paletteViewModel.saveStudy(savedStudy)
         haptics.perform(AtelierHapticEvent.Save)
@@ -332,7 +373,8 @@ fun AppShell(
                     activity.getString(R.string.capture_name, AtelierData.timestampLabel())
                 },
                 colors = workingPalette,
-                source = workspace.source.ifBlank { activity.getString(R.string.current_palette_source) }
+                source = workspace.source.ifBlank { activity.getString(R.string.current_palette_source) },
+                photo = workspace.photo
             )
         )
         haptics.perform(AtelierHapticEvent.Save)
@@ -371,6 +413,7 @@ fun AppShell(
 
     fun openEditor(origin: AppScreen) {
         editorOrigin = origin
+        paletteViewModel.keepWorkspacePhoto()
         haptics.perform(AtelierHapticEvent.Navigation)
         currentScreen = AppScreen.Editor
     }
@@ -407,7 +450,7 @@ fun AppShell(
     fun applyHarmony(mode: HarmonyMode, base: PaletteColor) {
         paletteViewModel.applyHarmony(
             mode,
-            AtelierData.harmonyPalette(activity, base.color, mode).withoutDuplicateColors(),
+            AtelierData.harmonyPalette(activity, base.color, mode).withoutDuplicateColors().withSpotOf(base),
             activity.getString(R.string.source_harmony_study)
         )
     }
@@ -425,7 +468,7 @@ fun AppShell(
                     var extractBmp: Bitmap? = null
                     try {
                         val prepared = withContext(Dispatchers.Default) {
-                            val display = AtelierData.downscaleBitmap(bitmap, 1080)
+                            val display = AtelierData.downscaleBitmap(bitmap, PhotoStore.MAX_DIMENSION)
                             val extract = AtelierData.downscaleBitmap(display, 256)
                             if (bitmap !== display && bitmap !== extract) {
                                 bitmap.takeUnless(Bitmap::isRecycled)?.recycle()
@@ -435,6 +478,7 @@ fun AppShell(
                         displayBmp = prepared.first
                         extractBmp = prepared.second
                         capturedImage = prepared.first
+                        capturedPhoto = null
                         isCapturing = false
                         haptics.perform(AtelierHapticEvent.CaptureSuccess)
                         liveSampleSession.clear()
@@ -453,10 +497,13 @@ fun AppShell(
                             activity.getString(R.string.capture_name, AtelierData.timestampLabel())
                         )
                         val source = activity.getString(R.string.source_live_camera)
+                        val photo = paletteViewModel.photos.hold(prepared.first)
+                        capturedPhoto = photo
                         val capturedStudy = AtelierData.createCapturedStudy(
                             name = captureName,
                             colors = extracted,
-                            source = source
+                            source = source,
+                            photo = photo
                         )
                         paletteViewModel.replaceWorkspace(
                             palette = extracted,
@@ -498,6 +545,7 @@ fun AppShell(
     val clearCapture: () -> Unit = remember {
         {
             capturedImage = null
+            capturedPhoto = null
             paletteViewModel.clearWorkspace()
             liveSampleSession.clear()
         }
@@ -563,53 +611,51 @@ fun AppShell(
             if (!available) flashPreferred = false
         }
     }
-    val applySampledColor: (Int) -> Unit = remember {
-        { sampledColor ->
+    val applySample: (ColorSample) -> Unit = remember {
+        { sample ->
             // Name the palette after the photo it came from. Live samples get a fresh name on save.
             val photoName = if (capturedImage != null) latestWorkspace.value.name else ""
+            // The preview reuses its frame for the next sample, so a live one needs its own copy.
+            val photo = if (capturedImage != null) {
+                capturedPhoto
+            } else {
+                sample.bitmap.copy(Bitmap.Config.ARGB_8888, false)?.let(paletteViewModel.photos::hold)
+            }
+            val seed = AtelierData.paletteColor("", sample.color).copy(spot = sample.spot)
             paletteViewModel.startSampledPalette(
-                colors = AtelierData.generatePaletteFromSeedColor(activity, sampledColor)
-                    .withoutDuplicateColors(),
+                colors = AtelierData.generatePaletteFromSeedColor(activity, sample.color)
+                    .withoutDuplicateColors()
+                    .withSpotOf(seed),
                 name = photoName,
                 source = activity.getString(
                     R.string.source_sampled_capture,
                     photoName.ifBlank { activity.getString(R.string.source_live_camera) }
-                )
+                ),
+                photo = photo
             )
         }
     }
-    val onSampleTap: (Bitmap, Offset, IntSize) -> Unit = remember {
-        { bitmap, offset, size ->
-            val sampledColor = AtelierData.sampleColorFromBitmap(bitmap, offset, size)
-            if (sampledColor != null) {
-                haptics.perform(AtelierHapticEvent.Sample)
-                applySampledColor(sampledColor)
-                liveSampleSession.clear()
-            }
+    val onSampleTap: (ColorSample) -> Unit = remember {
+        { sample ->
+            haptics.perform(AtelierHapticEvent.Sample)
+            applySample(sample)
+            liveSampleSession.clear()
         }
     }
-    val onSampleLongPress: (Bitmap, Offset, IntSize) -> Unit = remember {
-        { bitmap, offset, size ->
-            val sampledColor = AtelierData.sampleColorFromBitmap(bitmap, offset, size)
-            if (sampledColor != null) {
-                haptics.perform(AtelierHapticEvent.SampleExplore)
-                liveSampleSession.update(sampledColor)
-            }
+    val onSampleLongPress: (ColorSample) -> Unit = remember {
+        { sample ->
+            haptics.perform(AtelierHapticEvent.SampleExplore)
+            liveSampleSession.update(sample)
         }
     }
-    val onSampleDrag: (Bitmap, Offset, IntSize) -> Unit = remember {
-        { bitmap, offset, size ->
-            val sampledColor = AtelierData.sampleColorFromBitmap(bitmap, offset, size)
-            if (sampledColor != null) {
-                liveSampleSession.update(sampledColor)
-            }
-        }
+    val onSampleDrag: (ColorSample) -> Unit = remember {
+        { sample -> liveSampleSession.update(sample) }
     }
     val onSampleDragEnd: () -> Unit = remember {
         {
-            val sampledColor = liveSampleSession.color
+            val sample = liveSampleSession.sample
             liveSampleSession.clear()
-            if (sampledColor != null) applySampledColor(sampledColor)
+            if (sample != null) applySample(sample)
         }
     }
     val onColorSelected: (PaletteColor) -> Unit = remember {
@@ -654,7 +700,7 @@ fun AppShell(
                 haptics.perform(AtelierHapticEvent.Navigation)
                 selectedColorDetails = null
             }
-            liveSampleSession.color != null -> liveSampleSession.clear()
+            liveSampleSession.sample != null -> liveSampleSession.clear()
             currentScreen == AppScreen.Editor -> {
                 haptics.perform(AtelierHapticEvent.Navigation)
                 currentScreen = editorOrigin
@@ -688,7 +734,10 @@ fun AppShell(
         },
         contentWindowInsets = WindowInsets(0, 0, 0, 0)
     ) { padding ->
-        CompositionLocalProvider(LocalReducedMotion provides settingsState.reducedMotion) {
+        CompositionLocalProvider(
+            LocalReducedMotion provides settingsState.reducedMotion,
+            LocalPhotoStore provides paletteViewModel.photos
+        ) {
         DynamicThemeProvider(palette = accentSource) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(padding)) {
                 val windowSizeClass = windowSizeClassFor(maxWidth)
@@ -727,14 +776,23 @@ fun AppShell(
                         }
                     )
                 }
-                val liveCameraState = remember(workspace.palette, selectedColorDetails, previewSize, hasCapturedPalette, workspace.name, isCapturing, isCurrentPaletteSaved) {
+                val isBusy = isCapturing || runningImports > 0
+                val photoColors = remember(workspace.palette, workspace.photo, capturedPhoto) {
+                    if (capturedPhoto == null || workspace.photo != capturedPhoto) {
+                        emptyList()
+                    } else {
+                        workspace.palette.filter { it.spot != null }
+                    }
+                }
+                val liveCameraState = remember(workspace.palette, photoColors, selectedColorDetails, previewSize, hasCapturedPalette, workspace.name, isBusy, isCurrentPaletteSaved) {
                     com.vishnu.campalette.ui.screens.LiveCameraState(
                         palette = workspace.palette,
                         selectedColor = selectedColorDetails ?: workspace.palette.firstOrNull(),
                         previewSize = previewSize,
                         hasCapturedPalette = hasCapturedPalette,
                         paletteName = workspace.name,
-                        isCapturing = isCapturing,
+                        isCapturing = isBusy,
+                        photoColors = photoColors,
                         isPaletteSaved = isCurrentPaletteSaved
                     )
                 }
@@ -898,6 +956,8 @@ fun AppShell(
                                         if (result == SnackbarResult.ActionPerformed) {
                                             haptics.perform(AtelierHapticEvent.Undo)
                                             paletteViewModel.undoDeleteStudy(deletion)
+                                        } else {
+                                            paletteViewModel.finishDeletion(deletion)
                                         }
                                     }
                                 },
@@ -918,7 +978,8 @@ fun AppShell(
                                             source = workspace.source,
                                             palette = workingPalette,
                                             harmonyMode = workspace.harmonyMode,
-                                            selectedHex = workspace.selectedHex
+                                            selectedHex = workspace.selectedHex,
+                                            photo = workspace.photo
                                         ),
                                         onNameChange = paletteViewModel::setPaletteName,
                                         onHarmonyModeChange = { mode ->
@@ -1060,6 +1121,9 @@ fun AppShell(
                 }
 
                 val dockScreen = if (currentScreen == AppScreen.Editor) editorOrigin else currentScreen
+                // Without camera access there is no live screen to show progress on.
+                if (isBusy && !cameraOnLive) CaptureProgress(Modifier.align(Alignment.Center))
+
                 AnimatedVisibility(
                     visible = dockVisible,
                     modifier = Modifier.align(Alignment.BottomCenter),
@@ -1294,16 +1358,20 @@ private suspend fun SnackbarHostState.showNow(
 private fun List<PaletteColor>.withoutDuplicateColors(): List<PaletteColor> =
     distinctBy { it.color }.take(AtelierData.MAX_PALETTE_COLOR_COUNT)
 
+/** Derived palettes start from a color of the photo, so that one keeps its place in it. */
+private fun List<PaletteColor>.withSpotOf(origin: PaletteColor): List<PaletteColor> =
+    map { if (it.color == origin.color) it.copy(spot = origin.spot) else it }
+
 private class LiveSampleSession {
-    var color: Int? = null
+    var sample: ColorSample? = null
         private set
 
-    fun update(sampledColor: Int) {
-        color = sampledColor
+    fun update(latest: ColorSample) {
+        sample = latest
     }
 
     fun clear() {
-        color = null
+        sample = null
     }
 }
 
@@ -1312,12 +1380,17 @@ private fun paletteColorSaver(): Saver<PaletteColor?, Any> = Saver(
     restore = { saved -> val v = saved as List<*>; PaletteColor(v[0] as String, v[1] as Int, v[2] as String, v[3] as Int, v[4] as Int, v[5] as Int) }
 )
 
+private fun palettePhotoSaver(): Saver<PalettePhoto?, Any> = Saver(
+    save = { photo -> photo?.let { listOf(it.id, it.width, it.height) } },
+    restore = { saved -> val v = saved as List<*>; PalettePhoto(v[0] as String, v[1] as Int, v[2] as Int) }
+)
+
 private fun decodeBitmap(
     context: android.content.Context,
     uri: Uri,
-    maxDimension: Int = 1080
+    maxDimension: Int = PhotoStore.MAX_DIMENSION
 ): Bitmap {
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+    val decoded = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
             val width = info.size.width
             val height = info.size.height
@@ -1330,6 +1403,8 @@ private fun decodeBitmap(
                 )
             }
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            // Hex values are sRGB, so wide-color photos are converted the same way everywhere.
+            decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
         }
     } else {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -1344,8 +1419,44 @@ private fun decodeBitmap(
         }
         context.contentResolver.openInputStream(uri).use { input ->
             BitmapFactory.decodeStream(input, null, options) ?: error("Unable to decode selected image")
+        }.uprighted(context, uri).let { upright ->
+            AtelierData.downscaleBitmap(upright, maxDimension)
         }
     }
+    return decoded.onWhite()
+}
+
+/** Logos and stickers often have a see-through background, which would otherwise turn black. */
+private fun Bitmap.onWhite(): Bitmap {
+    if (!hasAlpha()) return this
+    val flat = createBitmap(width, height)
+    flat.eraseColor(android.graphics.Color.WHITE)
+    android.graphics.Canvas(flat).drawBitmap(this, 0f, 0f, null)
+    flat.setHasAlpha(false)
+    return flat
+}
+
+/** Before Android 9, decoding leaves photos lying on the side the camera was held. */
+private fun Bitmap.uprighted(context: android.content.Context, uri: Uri): Bitmap {
+    val degrees = try {
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            when (
+                ExifInterface(input).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            ) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+        } ?: 0f
+    } catch (_: IOException) {
+        0f
+    }
+    if (degrees == 0f) return this
+    return Bitmap.createBitmap(this, 0, 0, width, height, Matrix().apply { postRotate(degrees) }, true)
 }
 
 private suspend fun createPaletteShareIntent(

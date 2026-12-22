@@ -130,22 +130,27 @@ Use `AtelierSpacing`: 16dp screen insets, 16dp card insets, 28dp between section
 - A separate 76dp shutter sits above the navigation island and scales briefly on press.
 - Soft shading at the top and bottom keeps white controls readable over bright scenes.
 - A short hint explains tap-to-sample until there is a palette.
-- The sampling magnifier wears the sampled color as its ring.
-- Captured results show one compact review surface with swatches, Retake, and Edit palette.
+- The sampling magnifier wears the sampled color as its ring. The circle in its center is exactly the area that is read.
+- A sample is the color of the surface under the finger: noise is averaged out, and pixels across an edge are left out.
+- Captured results show one compact review surface with swatches, Retake, and Edit palette. Dots mark where each color was found.
+- A photo shared from another app opens straight in this review.
 - Active palette sampling uses a small translucent strip, never a second navigation bar.
 
 ### Library
 
 - 34sp large title that collapses into a compact bar on scroll.
 - One native search field and one segmented filter.
-- Palettes live in a single inset group with palette strip, title, metadata, separator, and a bookmark that shows and toggles the saved state.
+- Palettes live in a single inset group with the photo above its palette strip, title, metadata, separator, and a bookmark that shows and toggles the saved state.
 - Empty state directs the user to Camera without adding decorative cards.
 
 ### Editor
 
 - Pinned navigation bar with Back, Share, and Save.
-- The palette sits at the top as one strip. Tapping a color makes it the base for harmonies, marked with a dot.
-- A single line under the strip gives count, warmth, and saturation.
+- The photo sits at the top with the palette as one strip beneath it, in a single rounded card. On wide screens the strip moves beside the photo.
+- A dot of each color marks where it was found. Tapping a dot or its swatch lights up that color in the photo and dims the rest. Tapping again, or anywhere else in the photo, shows all of it.
+- Palettes without a photo show the strip alone.
+- The tapped color also becomes the base for harmonies, marked with a dot in the strip.
+- A footnote under the strip gives count, warmth, and saturation, or the share of the photo while a color is lit.
 - The harmony control starts at Original and always returns to it. Trying a harmony never loses the captured colors.
 - Tapping a row opens color detail. Long press lifts a row to reorder it. Swiping deletes it.
 

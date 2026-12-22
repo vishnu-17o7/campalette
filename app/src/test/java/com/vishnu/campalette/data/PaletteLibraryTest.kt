@@ -84,6 +84,33 @@ class PaletteLibraryTest {
         assertNull(deletion.history)
     }
 
+    @Test
+    fun aDamagedEntryComesBackFromTheBackupAndNothingIsRepeated() {
+        val studies = List(4) { study("Study $it", "#11223$it") }
+        val stored = studies.mapIndexed { index, study ->
+            if (index == 1) StoredStudy(null, isIntact = false) else StoredStudy(study, isIntact = true)
+        }
+        assertEquals(studies, stored.repairedFrom(studies))
+        // Saved after the backup was made, so only the main copy knows about it.
+        val newest = study("Newest", "#ABCDEF")
+        assertEquals(listOf(newest) + studies, (listOf(StoredStudy(newest, true)) + stored).repairedFrom(studies))
+    }
+
+    @Test
+    fun withoutDamageTheBackupIsIgnored() {
+        val stored = listOf(StoredStudy(study("Kept", "#112233"), isIntact = true))
+        assertEquals(listOf(study("Kept", "#112233")), stored.repairedFrom(listOf(study("Deleted", "#445566"))))
+        assertEquals(emptyList<PaletteStudy>(), emptyList<StoredStudy>().repairedFrom(listOf(study("Deleted", "#445566"))))
+    }
+
+    @Test
+    fun aHalfReadableEntryIsKeptOnlyWhenTheBackupLacksIt() {
+        val whole = study("Forest", "#112233", "#445566")
+        val half = StoredStudy(study("Forest", "#112233"), isIntact = false)
+        assertEquals(listOf(whole), listOf(half).repairedFrom(listOf(whole)))
+        assertEquals(listOf(half.study), listOf(half).repairedFrom(emptyList()))
+    }
+
     private fun study(name: String, vararg hexes: String) = PaletteStudy(
         name = name,
         colors = hexes.map { hex ->

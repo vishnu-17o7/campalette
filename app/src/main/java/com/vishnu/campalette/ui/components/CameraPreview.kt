@@ -47,7 +47,7 @@ import com.vishnu.campalette.R
 import com.vishnu.campalette.ui.theme.LocalReducedMotion
 import kotlin.math.roundToInt
 
-private const val SAMPLE_BUFFER_MAX_DIMENSION = 480
+private const val SAMPLE_BUFFER_MAX_DIMENSION = 1280
 
 // Palette extraction and the review screen never need more than ~1080px on the
 // long edge, so we ask the sensor for a much smaller capture up front. This

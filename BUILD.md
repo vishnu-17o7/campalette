@@ -62,9 +62,19 @@ To verify release compilation without an owner key, use `:app:assembleRelease`. 
 
 Release builds target API 36, enable R8, and remove unused resources. Follow [PUBLISHING.md](PUBLISHING.md) before uploading a bundle.
 
-## Continuous integration
+## Before you push
 
-`.github/workflows/android.yml` verifies the Gradle wrapper and runs unit tests, release lint, debug compilation, and an R8-enabled release compile on every pull request and push to `main`. Signing credentials are intentionally excluded from pull-request CI.
+There is no automated check on GitHub, so run the same checks locally:
+
+```powershell
+.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleRelease --no-daemon
+```
+
+With an emulator or phone connected, also run the device tests:
+
+```powershell
+.\gradlew.bat :app:connectedDebugAndroidTest --no-daemon
+```
 
 ## Benchmark build
 

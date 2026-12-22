@@ -33,6 +33,11 @@ import com.vishnu.campalette.MainActivity
 import com.vishnu.campalette.PaletteColor
 import com.vishnu.campalette.PaletteStudy
 import com.vishnu.campalette.R
+import com.vishnu.campalette.color.ColorSampler
+import com.vishnu.campalette.color.Oklab
+import com.vishnu.campalette.color.PhotoColorMap
+import com.vishnu.campalette.color.PhotoSpot
+import com.vishnu.campalette.data.PalettePhoto
 import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -41,7 +46,6 @@ import java.util.concurrent.ExecutorService
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.PI
 import kotlin.math.atan2
-import kotlin.math.cbrt
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
@@ -53,6 +57,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+
+/** A color read from a photo or camera frame, and where in [bitmap] it was. */
+class ColorSample(val color: Int, val spot: PhotoSpot, val bitmap: Bitmap)
 
 object AtelierData {
     fun takePhoto(
@@ -188,10 +195,32 @@ object AtelierData {
                     colors.add(paletteColor(context.getString(R.string.additional_color, colors.size + 1), rgb))
                 }
 
-            colors
+            colors.placedIn(source)
         } finally {
             if (source !== bitmap) source.recycle()
         }
+    }
+
+    /**
+     * Replaces the rounded values that quantizing leaves behind with the colors the photo really
+     * has, and notes where in the photo each of them is.
+     */
+    private fun List<PaletteColor>.placedIn(photo: Bitmap): List<PaletteColor> {
+        val pixels = IntArray(photo.width * photo.height)
+        photo.getPixels(pixels, 0, photo.width, 0, 0, photo.width, photo.height)
+        val map = PhotoColorMap(pixels, photo.width, photo.height)
+        val exact = toMutableList()
+        forEachIndexed { index, rounded ->
+            val color = map.refine(rounded.color)
+            // Two rounded colors can turn out to be the same one. Keep them apart in that case.
+            val isTooClose = exact.withIndex().any { (other, neighbor) ->
+                other != index && labDistance(neighbor.color, color) <
+                    min(MIN_DISTINCT_LAB_DISTANCE, labDistance(neighbor.color, rounded.color))
+            }
+            if (!isTooClose) exact[index] = paletteColor(rounded.name, color)
+        }
+        val spots = map.locate(exact.map(PaletteColor::color))
+        return exact.mapIndexed { index, color -> color.copy(spot = spots[index]) }
     }
 
     fun generatePaletteFromSeedColor(activity: MainActivity, seedColor: Int): List<PaletteColor> {
@@ -223,24 +252,39 @@ object AtelierData {
         ).map { (name, color) -> paletteColor(name, color) }
     }
 
-    fun sampleColorFromBitmap(
+    /** Radius of the circle on screen that one sample reads, in dp. The magnifier draws the same one. */
+    const val SAMPLE_RADIUS = 5f
+
+    /**
+     * Reads the color under a finger from a photo that fills [containerSize] the way
+     * `ContentScale.Crop` does. [radius] is in pixels on screen.
+     */
+    fun sampleColor(
         bitmap: Bitmap,
         touchPoint: androidx.compose.ui.geometry.Offset,
-        containerSize: androidx.compose.ui.unit.IntSize
-    ): Int? {
+        containerSize: androidx.compose.ui.unit.IntSize,
+        radius: Float
+    ): ColorSample? {
         if (containerSize.width == 0 || containerSize.height == 0) return null
         val scale = max(
             containerSize.width.toFloat() / bitmap.width.toFloat(),
             containerSize.height.toFloat() / bitmap.height.toFloat()
         )
-        val displayedWidth = bitmap.width * scale
-        val displayedHeight = bitmap.height * scale
-        val offsetX = (displayedWidth - containerSize.width) / 2f
-        val offsetY = (displayedHeight - containerSize.height) / 2f
-        val bitmapX = ((touchPoint.x + offsetX) / scale).toInt()
-        val bitmapY = ((touchPoint.y + offsetY) / scale).toInt()
-        if (bitmapX !in 0 until bitmap.width || bitmapY !in 0 until bitmap.height) return null
-        return bitmap[bitmapX, bitmapY]
+        val x = (touchPoint.x + (bitmap.width * scale - containerSize.width) / 2f) / scale
+        val y = (touchPoint.y + (bitmap.height * scale - containerSize.height) / 2f) / scale
+        if (x < 0f || y < 0f || x >= bitmap.width || y >= bitmap.height) return null
+
+        // Copy out just the neighborhood of the finger instead of the whole photo.
+        val reach = radius / scale
+        val margin = reach.toInt() + 2
+        val left = (x.toInt() - margin).coerceAtLeast(0)
+        val top = (y.toInt() - margin).coerceAtLeast(0)
+        val width = (x.toInt() + margin + 1).coerceAtMost(bitmap.width) - left
+        val height = (y.toInt() + margin + 1).coerceAtMost(bitmap.height) - top
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, left, top, width, height)
+        val color = ColorSampler.sample(pixels, width, height, x - left, y - top, reach) ?: return null
+        return ColorSample(color, PhotoSpot(x / bitmap.width, y / bitmap.height), bitmap)
     }
 
     fun nearestPaletteIndex(targetColor: Int, palette: List<PaletteColor>): Int {
@@ -323,13 +367,15 @@ object AtelierData {
     fun createCapturedStudy(
         name: String,
         colors: List<PaletteColor>,
-        source: String = "Live Camera"
+        source: String = "Live Camera",
+        photo: PalettePhoto? = null
     ): PaletteStudy = PaletteStudy(
         name = name,
         colors = colors,
         note = "Captured from the current camera study.",
         capturedAt = timestampLabel(),
-        source = source
+        source = source,
+        photo = photo
     )
 
     fun harmonyPalette(activity: MainActivity, seedColor: Int, mode: HarmonyMode): List<PaletteColor> {
@@ -404,99 +450,16 @@ object AtelierData {
         val ratio = min(maxDimension.toFloat() / width, maxDimension.toFloat() / height)
         val newWidth = (width * ratio).toInt().coerceAtLeast(1)
         val newHeight = (height * ratio).toInt().coerceAtLeast(1)
-        return bitmap.scale(newWidth, newHeight)
-    }
-
-    fun encodeStudyJson(studies: List<PaletteStudy>): String {
-        return JSONArray().apply {
-            studies.forEach { study ->
-                put(JSONObject().apply {
-                    put("n", study.name)
-                    put("nt", study.note)
-                    put("c", study.capturedAt)
-                    put("s", study.source)
-                    put("cl", JSONArray().apply {
-                        study.colors.forEach { color ->
-                            put(JSONObject().apply {
-                                put("nm", color.name)
-                                put("h", color.color)
-                                put("hx", color.hexCode)
-                                put("r", color.red)
-                                put("g", color.green)
-                                put("b", color.blue)
-                            })
-                        }
-                    })
-                })
-            }
-        }.toString()
-    }
-
-    fun decodeStudyJson(json: String): List<PaletteStudy> {
-        if (json.isBlank() || json == "[]" || json == "null") return emptyList()
-        return try {
-            val array = JSONArray(json)
-            buildList {
-                for (studyIndex in 0 until array.length()) {
-                    val stored = array.getJSONObject(studyIndex)
-                    val storedColors = stored.optJSONArray("cl") ?: JSONArray()
-                    val colors = buildList {
-                        for (colorIndex in 0 until storedColors.length()) {
-                            val color = storedColors.getJSONObject(colorIndex)
-                            add(PaletteColor(
-                                name = color.optString("nm"),
-                                color = color.optInt("h"),
-                                hexCode = color.optString("hx"),
-                                red = color.optInt("r"),
-                                green = color.optInt("g"),
-                                blue = color.optInt("b")
-                            ))
-                        }
-                    }
-                    add(PaletteStudy(
-                        name = stored.optString("n"),
-                        colors = colors,
-                        note = stored.optString("nt"),
-                        capturedAt = stored.optString("c"),
-                        source = stored.optString("s")
-                    ))
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            decodeLegacyStudyJson(json)
+        // One big step would skip most of the pixels. Halving blends all of them in.
+        var current = bitmap
+        while (current.width >= newWidth * 2 && current.height >= newHeight * 2) {
+            val half = current.scale(current.width / 2, current.height / 2)
+            if (current !== bitmap) current.recycle()
+            current = half
         }
-    }
-
-    private fun decodeLegacyStudyJson(json: String): List<PaletteStudy> {
-        val studies = mutableListOf<PaletteStudy>()
-        try {
-            val blockRegex = Regex("""\{"n":"([^"]+)","c":"([^"]+)","s":"([^"]+)","cl":\[(.*?)\]\}""")
-            blockRegex.findAll(json).forEach { match ->
-                val name = match.groupValues[1]
-                val capturedAt = match.groupValues[2]
-                val source = match.groupValues[3]
-                val colorsRaw = match.groupValues[4]
-                val colors = mutableListOf<PaletteColor>()
-                val colorRegex = Regex("""\{"nm":"([^"]+)","h":(-?\d+),"hx":"([^"]+)","r":(\d+),"g":(\d+),"b":(\d+)\}""")
-                colorRegex.findAll(colorsRaw).forEach { cm ->
-                    colors.add(PaletteColor(
-                        name = cm.groupValues[1],
-                        color = cm.groupValues[2].toInt(),
-                        hexCode = cm.groupValues[3],
-                        red = cm.groupValues[4].toInt(),
-                        green = cm.groupValues[5].toInt(),
-                        blue = cm.groupValues[6].toInt()
-                    ))
-                }
-                studies.add(PaletteStudy(name = name, colors = colors, capturedAt = capturedAt, source = source))
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-        }
-        return studies
+        val result = current.scale(newWidth, newHeight)
+        if (current !== bitmap && current !== result) current.recycle()
+        return result
     }
 
     private fun Int.toHexCode(): String = String.format("#%06X", 0xFFFFFF and this)
@@ -768,11 +731,11 @@ object AtelierData {
         "Ink" to 0xFF17171C.toInt()
     )
 
-    private val namedColorLabs by lazy { namedColors.map { (name, rgb) -> name to toOklab(rgb) } }
+    private val namedColorLabs by lazy { namedColors.map { (name, rgb) -> name to Oklab.of(rgb) } }
 
     /** The nearest named color as the eye sees it. Plain RGB distance calls most browns green. */
     fun guessColorName(color: Int): String {
-        val target = toOklab(color)
+        val target = Oklab.of(color)
         return namedColorLabs.minBy { (_, candidate) ->
             val lightness = target[0] - candidate[0]
             // OKLab understates chroma differences next to lightness, so they count double.
@@ -780,21 +743,6 @@ object AtelierData {
             val blueYellow = 2 * (target[2] - candidate[2])
             lightness * lightness + greenRed * greenRed + blueYellow * blueYellow
         }.first
-    }
-
-    // Björn Ottosson's OKLab, a color space where distances match perceived differences.
-    private fun toOklab(color: Int): DoubleArray {
-        val r = channelToLinear(android.graphics.Color.red(color))
-        val g = channelToLinear(android.graphics.Color.green(color))
-        val b = channelToLinear(android.graphics.Color.blue(color))
-        val l = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
-        val m = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
-        val s = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
-        return doubleArrayOf(
-            0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
-            1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
-            0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
-        )
     }
 
     data class PaletteStats(
@@ -1010,14 +958,14 @@ object AtelierData {
     // edge. Decoding the full-resolution JPEG and downscaling afterwards wastes
     // most of its time on pixels that get thrown away immediately, so we decode
     // straight to a sampled-down bitmap instead.
-    private const val DECODE_TARGET_MAX_DIMENSION = 1080
+    private const val DECODE_TARGET_SHORT_SIDE = 1200
 
     private fun imageProxyToBitmap(image: ImageProxy): Bitmap {
         if (image.format == ImageFormat.JPEG || image.planes.size == 1) {
             val buffer = image.planes[0].buffer
             val bytes = ByteArray(buffer.remaining())
             buffer.get(bytes)
-            val decoded = decodeSampledBitmap(bytes, DECODE_TARGET_MAX_DIMENSION)
+            val decoded = decodeSampledBitmap(bytes, DECODE_TARGET_SHORT_SIDE)
             return rotateBitmap(decoded, image.imageInfo.rotationDegrees)
         }
 
@@ -1035,7 +983,7 @@ object AtelierData {
         val yuvImage = YuvImage(nv21, ImageFormat.NV21, image.width, image.height, null)
         val out = ByteArrayOutputStream()
         yuvImage.compressToJpeg(Rect(0, 0, image.width, image.height), 92, out)
-        val decoded = decodeSampledBitmap(out.toByteArray(), DECODE_TARGET_MAX_DIMENSION)
+        val decoded = decodeSampledBitmap(out.toByteArray(), DECODE_TARGET_SHORT_SIDE)
 
         return rotateBitmap(decoded, image.imageInfo.rotationDegrees)
     }

@@ -89,9 +89,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
@@ -135,6 +133,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.toColorInt
 import com.vishnu.campalette.PaletteColor
 import com.vishnu.campalette.R
+import com.vishnu.campalette.data.PalettePhoto
+import com.vishnu.campalette.ui.AtelierData
 import com.vishnu.campalette.ui.theme.AtelierShapes
 import com.vishnu.campalette.ui.theme.AtelierTheme
 import com.vishnu.campalette.ui.theme.ExpressiveEffectsColorSpring
@@ -886,7 +886,8 @@ fun PaletteGridCard(
     swatches: List<PaletteColor>,
     onClick: () -> Unit,
     isSaved: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    photo: PalettePhoto? = null
 ) {
     val swatchDescription = stringResource(
         R.string.accessibility_palette_colors,
@@ -909,12 +910,14 @@ fun PaletteGridCard(
                 drawRect(highlight.value)
             }
     ) {
-        PaletteStrip(
+        PalettePreview(
             colors = swatches,
+            photo = photo,
+            stripHeight = 28.dp,
             shape = RectangleShape,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(104.dp)
+                .height(120.dp)
                 .semantics { contentDescription = swatchDescription }
         )
         Column(modifier = Modifier.padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 12.dp)) {
@@ -1430,12 +1433,10 @@ fun MagnifierLoupe(
                 style = Stroke(hairline)
             )
 
-            val reticle = 10.dp.toPx()
-            val corner = Offset(center.x - reticle / 2f, center.y - reticle / 2f)
-            val reticleSize = Size(reticle, reticle)
-            val rounding = CornerRadius(2.dp.toPx())
-            drawRoundRect(Color.Black.copy(alpha = 0.5f), corner, reticleSize, rounding, Stroke(3.dp.toPx()))
-            drawRoundRect(Color.White, corner, reticleSize, rounding, Stroke(1.5.dp.toPx()))
+            // Exactly the part of the photo that is read, at the magnification shown.
+            val reticle = AtelierData.SAMPLE_RADIUS.dp.toPx() * LOUPE_ZOOM
+            drawCircle(Color.Black.copy(alpha = 0.4f), radius = reticle, style = Stroke(3.dp.toPx()))
+            drawCircle(Color.White, radius = reticle, style = Stroke(1.5.dp.toPx()))
         }
         if (hexCode.isNotEmpty()) {
             Text(

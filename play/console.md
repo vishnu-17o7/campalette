@@ -45,7 +45,7 @@ All **No**.
 
 ## Photos and videos permissions
 
-Campalette does **not** request `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, or `READ_EXTERNAL_STORAGE`. Gallery import uses the system photo picker. If Console still shows this form, choose the photo-picker option and describe: “Users pick one image through Android’s photo picker so Campalette can extract a palette on the device.”
+Campalette does **not** request `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, or `READ_EXTERNAL_STORAGE`. Gallery import uses the system photo picker. If Console still shows this form, choose the photo-picker option and describe: “Users pick one image through Android’s photo picker, or send one from another app’s share menu, so Campalette can extract a palette on the device.”
 
 ## Camera permission declaration
 
@@ -57,7 +57,7 @@ If Console asks why the app uses the camera:
 
 Does the app collect or share user data required by this form?
 
-**Yes, limited to Android backup of local app state.** Camera frames and picked photos are processed on-device and are not sent to the developer. The share sheet is a user-initiated transfer and is not declared as developer sharing.
+**Yes, limited to Android backup of local app state.** Camera frames and picked photos are processed on-device and are not sent to the developer. A reduced copy is kept in the app’s private storage with the palette and is excluded from cloud backup. The share sheet is a user-initiated transfer and is not declared as developer sharing.
 
 ### Collected (via Android Auto Backup / device transfer, not sent to the developer)
 
@@ -75,7 +75,7 @@ Photos and videos, location, personal info, financial info, health, messages, co
 - Data is sold: **No**
 - Data is used for ads or remarketing: **No**
 - Data is used for fraud prevention / security / compliance: **No** (no developer-operated backend)
-- Data is processed ephemerally: camera frames and picked photos are processed on device and are not uploaded. Do not mark palettes as ephemeral; they persist until the user deletes them.
+- Data is processed ephemerally: camera frames and picked photos are processed on device and are not uploaded. Do not mark photos or palettes as ephemeral; a reduced copy of the photo is kept on the device with its palette until the user deletes the palette.
 - Users can request deletion: **Yes** — uninstalling the app deletes local data; Google account backup settings cover Android backup copies.
 - Independent security review: **No**
 

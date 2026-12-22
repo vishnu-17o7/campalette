@@ -72,6 +72,26 @@ internal fun PaletteLibrarySnapshot.restoring(deletion: StudyDeletion): PaletteL
     history = history.restoring(deletion.history, deletion.identity)
 )
 
+/**
+ * Fills the gaps that damage left in a stored list with entries from the last [backup].
+ *
+ * Intact entries always win. The backup is as old as the last save, so when there is damage its
+ * order is used, with anything it does not know about first.
+ */
+internal fun List<StoredStudy>.repairedFrom(backup: List<PaletteStudy>): List<PaletteStudy> {
+    val intact = filter { it.isIntact }.mapNotNull { it.study }
+    if (intact.size == size) return intact
+    val backedUp = backup.mapTo(mutableSetOf()) { it.libraryIdentity() }
+    val moments = backup.mapTo(mutableSetOf()) { it.name to it.capturedAt }
+    // What is left of a damaged entry is still better than nothing, unless the backup has all of it.
+    val remains = mapNotNull { entry ->
+        entry.study?.takeIf { study ->
+            if (entry.isIntact) study.libraryIdentity() !in backedUp else (study.name to study.capturedAt) !in moments
+        }
+    }
+    return remains + backup
+}
+
 private fun List<PaletteStudy>.restoring(
     entry: IndexedValue<PaletteStudy>?,
     identity: String

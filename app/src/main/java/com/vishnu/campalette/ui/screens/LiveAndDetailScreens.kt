@@ -94,6 +94,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -110,6 +111,7 @@ import com.vishnu.campalette.MainActivity
 import com.vishnu.campalette.PaletteColor
 import com.vishnu.campalette.R
 import com.vishnu.campalette.ui.AtelierData
+import com.vishnu.campalette.ui.ColorSample
 import com.vishnu.campalette.ui.components.AtelierSpacing
 import com.vishnu.campalette.ui.components.CameraPreview
 import com.vishnu.campalette.ui.components.CampaletteWindowSizeClass
@@ -120,6 +122,8 @@ import com.vishnu.campalette.ui.components.GroupDivider
 import com.vishnu.campalette.ui.components.GroupRow
 import com.vishnu.campalette.ui.components.LocalWindowSizeClass
 import com.vishnu.campalette.ui.components.MagnifierLoupe
+import com.vishnu.campalette.ui.components.PhotoPlacement
+import com.vishnu.campalette.ui.components.PhotoSpots
 import com.vishnu.campalette.ui.components.PrimaryButton
 import com.vishnu.campalette.ui.components.SecondaryButton
 import com.vishnu.campalette.ui.components.SectionHeader
@@ -156,7 +160,9 @@ data class LiveCameraState(
     val hasCapturedPalette: Boolean,
     val paletteName: String,
     val previewSize: IntSize,
-    val isPaletteSaved: Boolean = false
+    val isPaletteSaved: Boolean = false,
+    /** The colors that were found in the photo on screen. */
+    val photoColors: List<PaletteColor> = emptyList()
 )
 
 /**
@@ -187,9 +193,9 @@ fun LiveCameraScreen(
     onToggleFlash: () -> Unit,
     onToggleGrid: () -> Unit,
     onFlashAvailabilityChanged: (Boolean) -> Unit,
-    onSampleTap: (Bitmap, Offset, IntSize) -> Unit,
-    onSampleLongPress: (Bitmap, Offset, IntSize) -> Unit,
-    onSampleDrag: (Bitmap, Offset, IntSize) -> Unit,
+    onSampleTap: (ColorSample) -> Unit,
+    onSampleLongPress: (ColorSample) -> Unit,
+    onSampleDrag: (ColorSample) -> Unit,
     onSampleDragEnd: () -> Unit,
     onColorSelected: (PaletteColor) -> Unit,
     onCameraError: (String) -> Unit,
@@ -204,32 +210,35 @@ fun LiveCameraScreen(
     var localLoupe by remember { mutableStateOf<SamplingLoupeState?>(null) }
     val visibleLoupe = localLoupe ?: samplingLoupe
 
-    val handleSampleTap = remember {
+    val sampleRadius = with(LocalDensity.current) { AtelierData.SAMPLE_RADIUS.dp.toPx() }
+
+    val handleSampleTap = remember(sampleRadius) {
         { bitmap: Bitmap, offset: Offset, size: IntSize ->
             localLoupe = null
-            latestOnSampleTap.value(bitmap, offset, size)
+            AtelierData.sampleColor(bitmap, offset, size, sampleRadius)?.let(latestOnSampleTap.value)
+            Unit
         }
     }
-    val handleSampleLongPress = remember {
+    val handleSampleLongPress = remember(sampleRadius) {
         { bitmap: Bitmap, offset: Offset, size: IntSize ->
-            val sampled = AtelierData.sampleColorFromBitmap(bitmap, offset, size)
+            val sampled = AtelierData.sampleColor(bitmap, offset, size, sampleRadius)
             if (sampled != null) {
                 localLoupe = SamplingLoupeState(
                     bitmap = bitmap,
                     touchPoint = offset,
                     containerSize = size,
-                    hexCode = hexCache.hex(sampled)
+                    hexCode = hexCache.hex(sampled.color)
                 )
+                latestOnSampleLongPress.value(sampled)
             }
-            latestOnSampleLongPress.value(bitmap, offset, size)
         }
     }
-    val handleSampleDrag = remember {
+    val handleSampleDrag = remember(sampleRadius) {
         { bitmap: Bitmap, offset: Offset, size: IntSize ->
-            val sampled = AtelierData.sampleColorFromBitmap(bitmap, offset, size)
+            val sampled = AtelierData.sampleColor(bitmap, offset, size, sampleRadius)
             if (sampled != null) {
                 val previous = localLoupe
-                val hexCode = hexCache.hex(sampled)
+                val hexCode = hexCache.hex(sampled.color)
                 localLoupe = if (
                     previous != null &&
                     previous.bitmap === bitmap &&
@@ -243,8 +252,8 @@ fun LiveCameraScreen(
                 } else {
                     SamplingLoupeState(bitmap, offset, size, hexCode)
                 }
+                latestOnSampleDrag.value(sampled)
             }
-            latestOnSampleDrag.value(bitmap, offset, size)
         }
     }
     val handleSampleDragEnd = remember {
@@ -363,6 +372,12 @@ private fun LiveCameraBody(
                     },
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop
             )
+            if (state.photoColors.isNotEmpty() && state.previewSize != IntSize.Zero) {
+                val placement = remember(capturedImage, state.previewSize) {
+                    PhotoPlacement(IntSize(capturedImage.width, capturedImage.height), state.previewSize)
+                }
+                PhotoSpots(state.photoColors, placement, litHex = null, modifier = Modifier.fillMaxSize())
+            }
         } else {
             CameraPreview(
                 modifier = Modifier.fillMaxSize(),

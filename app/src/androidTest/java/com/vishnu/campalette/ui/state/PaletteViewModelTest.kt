@@ -3,13 +3,16 @@ package com.vishnu.campalette.ui.state
 import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.graphics.createBitmap
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.vishnu.campalette.PaletteColor
 import com.vishnu.campalette.PaletteStudy
+import com.vishnu.campalette.color.PhotoSpot
 import com.vishnu.campalette.ui.AtelierData
 import com.vishnu.campalette.ui.HarmonyMode
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -153,6 +156,88 @@ class PaletteViewModelTest {
         }
     }
 
+    @Test
+    fun aSavedPaletteKeepsItsPhotoAndDeletingItDeletesThePhoto() = withViewModel { viewModel ->
+        viewModel.awaitLoaded()
+        val photo = viewModel.photos.hold(createBitmap(40, 30))
+        val spotted = red.copy(spot = PhotoSpot(0.25f, 0.75f))
+        viewModel.startSampledPalette(listOf(spotted, blue), "Wall", "Live Camera", photo)
+        val study = study("Wall", spotted, blue).copy(photo = photo)
+        viewModel.saveWorkspace(study)
+        viewModel.clearWorkspace()
+        // Another photo comes along, so this one is no longer in use by the camera screen.
+        viewModel.photos.hold(createBitmap(10, 10))
+        awaitUntil { photoFiles() == listOf("${photo.id}.jpg") }
+        assertEquals(study, viewModel.savedWhen { it.size == 1 }.single())
+
+        val undone = viewModel.deleteStudy(study)
+        viewModel.undoDeleteStudy(undone)
+        viewModel.finishDeletion(undone)
+        delay(300)
+        assertEquals(listOf("${photo.id}.jpg"), photoFiles())
+
+        viewModel.finishDeletion(viewModel.deleteStudy(study))
+        awaitUntil { photoFiles().isEmpty() }
+    }
+
+    @Test
+    fun aPhotoStaysWhileItsDeletionCanBeUndone() = withViewModel { viewModel ->
+        viewModel.awaitLoaded()
+        val photos = List(2) { viewModel.photos.hold(createBitmap(40, 30)).also { photo -> viewModel.photos.persist(photo) } }
+        val studies = photos.mapIndexed { index, photo -> study("Photo $index", red).copy(photo = photo) }
+        studies.forEach(viewModel::saveStudy)
+        viewModel.savedWhen { it.size == 2 }
+        viewModel.photos.hold(createBitmap(10, 10))
+
+        val first = viewModel.deleteStudy(studies[0])
+        viewModel.finishDeletion(viewModel.deleteStudy(studies[1]))
+        awaitUntil { photoFiles().size == 1 }
+        assertEquals(listOf("${photos[0].id}.jpg"), photoFiles())
+
+        viewModel.undoDeleteStudy(first)
+        assertEquals(photos[0], viewModel.savedWhen { it.size == 1 }.single().photo)
+    }
+
+    @Test
+    fun undoingARemovedColorBringsBackItsPlaceInThePhoto() = withViewModel { viewModel ->
+        val spotted = red.copy(spot = PhotoSpot(0.5f, 0.5f))
+        viewModel.startSampledPalette(listOf(spotted, blue), "Two", "Live Camera")
+        viewModel.undoRemoveColor(requireNotNull(viewModel.removeColor(red)))
+        assertEquals(listOf(spotted, blue), viewModel.workspace.value.palette)
+    }
+
+    @Test
+    fun anInterruptedEditIsKeptInTheHistoryOnce() = withViewModel { viewModel ->
+        viewModel.awaitLoaded()
+        viewModel.startSampledPalette(listOf(red, blue), "Edited", "Live Camera")
+        viewModel.keepWorkspace("Now")
+        viewModel.keepWorkspace("Now")
+        val history = withTimeout(5_000) { viewModel.library.first { it.historyPalettes.isNotEmpty() } }.historyPalettes
+        assertEquals(listOf("Edited"), history.map { it.name })
+    }
+
+    @Test
+    fun searchUnderstandsColorWordsNamesAndHexValues() = withViewModel { viewModel ->
+        listOf(study("Sunset", red), study("Meadow", green), study("Harbor", blue)).forEach(viewModel::saveStudy)
+        viewModel.savedWhen { it.size == 3 }
+        mapOf(
+            "blue" to "Harbor", "red" to "Sunset", "  Green " to "Meadow", "harb" to "Harbor",
+            "#30A0" to "Meadow", "3050c0" to "Harbor",
+            AtelierData.guessColorName(blue.color) to "Harbor"
+        ).forEach { (query, name) ->
+            viewModel.setSearchQuery(query)
+            val found = withTimeout(5_000) { viewModel.library.first { it.searchQuery == query } }.palettes
+            assertEquals(query, listOf(name), found.map { it.name })
+        }
+    }
+
+    private fun photoFiles(): List<String> =
+        File(application.filesDir, "photos").list().orEmpty().toList()
+
+    private suspend fun awaitUntil(condition: () -> Boolean) = withTimeout(5_000) {
+        while (!condition()) delay(20)
+    }
+
     private val red = AtelierData.paletteColor("Red", 0xFFC03020.toInt())
     private val green = AtelierData.paletteColor("Green", 0xFF30A050.toInt())
     private val blue = AtelierData.paletteColor("Blue", 0xFF3050C0.toInt())
@@ -187,8 +272,11 @@ class PaletteViewModelTest {
         override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
             super.getSharedPreferences(storageName, mode)
 
+        override fun getFilesDir(): File = File(baseContext.cacheDir, storageName).apply { mkdirs() }
+
         fun deleteStorage() {
             deleteSharedPreferences(storageName)
+            filesDir.deleteRecursively()
         }
     }
 }

@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.IntSize
 import androidx.core.graphics.createBitmap
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -13,6 +15,7 @@ import kotlin.math.abs
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,6 +28,35 @@ class AtelierDataTest {
         val palette = extract(stripes(leather, 0xFF2F6FB0.toInt()))
 
         assertTrue("$palette", palette.any { it.isCloseTo(leather) })
+    }
+
+    @Test
+    fun extractedColorsAreExactAndMarkedWhereTheyAre() {
+        val colors = listOf(0xFF9C7C5F, 0xFF2F6FB1, 0xFF3D9147, 0xFFC1120B).map { it.toInt() }
+        val photo = stripes(*colors.toIntArray())
+        val palette = extract(photo)
+
+        assertEquals(colors.toSet(), palette.map { it.color }.toSet())
+        palette.forEach { color ->
+            val spot = requireNotNull(color.spot)
+            assertEquals(color.color, photo.getPixel((spot.x * photo.width).toInt(), (spot.y * photo.height).toInt()))
+        }
+    }
+
+    @Test
+    fun aSampleReadsTheSurfaceUnderTheFingerInACroppedPhoto() {
+        val left = 0xFF9C7C5F.toInt()
+        val right = 0xFF2F6FB1.toInt()
+        val photo = stripes(left, right)
+        // Twice as tall as wide, so only the middle half of the photo's width is on screen.
+        val screen = IntSize(400, 800)
+
+        val sample = requireNotNull(AtelierData.sampleColor(photo, Offset(190f, 400f), screen, radius = 14f))
+        assertEquals(left, sample.color)
+        assertEquals(0.4875f, sample.spot.x, 0.001f)
+        assertEquals(0.5f, sample.spot.y, 0.001f)
+        assertEquals(right, AtelierData.sampleColor(photo, Offset(210f, 400f), screen, radius = 14f)?.color)
+        assertNull(AtelierData.sampleColor(photo, Offset(200f, 900f), screen, radius = 14f))
     }
 
     @Test

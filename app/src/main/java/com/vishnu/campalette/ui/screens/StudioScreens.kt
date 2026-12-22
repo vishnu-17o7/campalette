@@ -1,11 +1,9 @@
 package com.vishnu.campalette.ui.screens
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,8 +40,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -72,6 +68,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -114,6 +111,7 @@ import androidx.compose.ui.zIndex
 import com.vishnu.campalette.PaletteColor
 import com.vishnu.campalette.PaletteStudy
 import com.vishnu.campalette.R
+import com.vishnu.campalette.data.PalettePhoto
 import com.vishnu.campalette.data.ThemeMode
 import com.vishnu.campalette.data.libraryIdentity
 import com.vishnu.campalette.ui.AtelierData
@@ -133,7 +131,8 @@ import com.vishnu.campalette.ui.components.GroupCard
 import com.vishnu.campalette.ui.components.GroupDivider
 import com.vishnu.campalette.ui.components.GroupRow
 import com.vishnu.campalette.ui.components.PaletteGridCard
-import com.vishnu.campalette.ui.components.PaletteStrip
+import com.vishnu.campalette.ui.components.PaletteHero
+import com.vishnu.campalette.ui.components.PalettePreview
 import com.vishnu.campalette.ui.components.PrimaryButton
 import com.vishnu.campalette.ui.components.SecondaryButton
 import com.vishnu.campalette.ui.components.SectionFootnote
@@ -176,7 +175,8 @@ data class EditorState(
     val source: String,
     /** Null while the palette shows its own colors. */
     val harmonyMode: HarmonyMode?,
-    val selectedHex: String? = null
+    val selectedHex: String? = null,
+    val photo: PalettePhoto? = null
 )
 
 /** True once a large title has scrolled under the status bar and its compact version should show. */
@@ -212,7 +212,7 @@ fun PaletteLibraryScreen(
     onNavigate: (AppScreen) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var selectedIdentity by remember { mutableStateOf<String?>(null) }
+    var selectedIdentity by rememberSaveable { mutableStateOf<String?>(null) }
     // Resolve against the current list so a deleted palette also leaves the detail pane.
     val selectedPalette = state.palettes.firstOrNull { it.libraryIdentity() == selectedIdentity }
     val gridRows = remember(state.palettes) { state.palettes.chunked(2) }
@@ -410,6 +410,20 @@ private fun PressIconButton(
 private fun PaletteStudy.displayName(): String =
     name.ifEmpty { stringResource(R.string.library_unnamed_palette) }
 
+/** Stored sources can hold a whole palette name. A list only has room for where it came from. */
+@Composable
+private fun PaletteStudy.shortSource(): String {
+    val sampledPrefix = stringResource(R.string.source_sampled_capture, "").trim()
+    return when {
+        source.startsWith(sampledPrefix) -> stringResource(R.string.source_short_sampled)
+        source == stringResource(R.string.source_live_camera) -> stringResource(R.string.source_short_camera)
+        source == stringResource(R.string.source_gallery_import) -> stringResource(R.string.source_short_photo)
+        source == stringResource(R.string.source_harmony_study) -> stringResource(R.string.source_short_harmony)
+        source == stringResource(R.string.source_saved_color) -> stringResource(R.string.source_short_saved)
+        else -> source
+    }
+}
+
 @Composable
 private fun PaletteStudy.colorCount(): String =
     pluralStringResource(R.plurals.library_color_count, colors.size, colors.size)
@@ -441,6 +455,7 @@ private fun LibraryGridCell(
             title = name,
             subtitle = study.colorCount(),
             swatches = study.colors,
+            photo = study.photo,
             onClick = onClick,
             isSaved = isSaved,
             modifier = Modifier.deleteAction(name, onDelete)
@@ -486,8 +501,10 @@ private fun LibraryRow(
                     .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                PaletteStrip(
+                PalettePreview(
                     colors = study.colors,
+                    photo = study.photo,
+                    stripHeight = 16.dp,
                     modifier = Modifier
                         .size(width = 96.dp, height = 60.dp)
                         .semantics { contentDescription = swatchDescription }
@@ -501,10 +518,10 @@ private fun LibraryRow(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${study.colorCount()} · ${study.source}",
+                        text = "${study.colorCount()} · ${study.shortSource()}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -572,11 +589,9 @@ private fun PaletteLibraryDetailPane(
             .padding(bottom = dockClearance(extraAboveIsland = 0.dp)),
         verticalArrangement = Arrangement.spacedBy(24.dp)
     ) {
-        PaletteStrip(
-            colors = study.colors,
-            shape = AtelierShapes.card,
-            modifier = Modifier.fillMaxWidth().height(200.dp)
-        )
+        key(study.libraryIdentity()) {
+            PaletteHero(palette = study.colors, photo = study.photo, baseHex = null, onSelect = {})
+        }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 text = study.displayName(),
@@ -584,7 +599,7 @@ private fun PaletteLibraryDetailPane(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = stringResource(R.string.library_captured_via, study.source),
+                text = study.shortSource(),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -724,12 +739,12 @@ fun PaletteEditorScreen(
             )
         ) {
             item(key = "strip") {
-                BaseColorStrip(
+                PaletteHero(
                     palette = state.palette,
-                    base = baseColor,
+                    photo = state.photo,
+                    baseHex = baseColor.hexCode,
                     onSelect = onSelectColor
                 )
-                PaletteSummary(state.palette)
                 Spacer(Modifier.height(AtelierSpacing.BetweenSections))
             }
             item(key = "name") {
@@ -887,74 +902,6 @@ private fun EditorTopBar(
             }
         }
     }
-}
-
-/** The whole palette at a glance. The dot marks the color that harmonies are built from. */
-@Composable
-private fun BaseColorStrip(
-    palette: List<PaletteColor>,
-    base: PaletteColor,
-    onSelect: (PaletteColor) -> Unit
-) {
-    val reducedMotion = LocalReducedMotion.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(132.dp)
-            .clip(AtelierShapes.card)
-            .swatchEdge(AtelierShapes.card)
-            .selectableGroup()
-    ) {
-        palette.forEach { swatch ->
-            val isBase = swatch.hexCode == base.hexCode
-            val fill by animateColorAsState(
-                targetValue = Color(swatch.color),
-                animationSpec = if (reducedMotion) snap() else tween(300),
-                label = "Strip color"
-            )
-            val marker by animateFloatAsState(
-                targetValue = if (isBase) 1f else 0f,
-                animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.6f, stiffness = 600f),
-                label = "Base marker"
-            )
-            val description = stringResource(R.string.accessibility_harmony_base, swatch.hexCode)
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .semantics { contentDescription = description }
-                    .selectable(
-                        selected = isBase,
-                        interactionSource = null,
-                        indication = null,
-                        role = Role.RadioButton,
-                        onClick = { onSelect(swatch) }
-                    )
-                    .drawBehind {
-                        drawRect(fill)
-                        drawCircle(
-                            color = Color(AtelierData.readableInk(swatch.color)),
-                            radius = 5.dp.toPx() * marker.coerceAtLeast(0f),
-                            center = Offset(size.width / 2f, size.height - 20.dp.toPx())
-                        )
-                    }
-            )
-        }
-    }
-}
-
-@Composable
-private fun PaletteSummary(palette: List<PaletteColor>) {
-    val locale = LocalConfiguration.current.locales[0]
-    val stats = remember(palette) { AtelierData.paletteStats(palette) }
-    SectionFootnote(
-        stringResource(
-            R.string.editor_palette_summary,
-            pluralStringResource(R.plurals.library_color_count, palette.size, palette.size),
-            stats.warmth,
-            String.format(locale, "%.0f%%", stats.avgSaturation)
-        )
-    )
 }
 
 @Composable

@@ -6,9 +6,15 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.vishnu.campalette.PaletteColor
 import com.vishnu.campalette.PaletteStudy
+import com.vishnu.campalette.color.ColorWords
 import com.vishnu.campalette.data.CampaletteRepository
+import com.vishnu.campalette.data.LibraryCondition
+import com.vishnu.campalette.data.LoadedLibrary
 import com.vishnu.campalette.data.PaletteLibrarySnapshot
+import com.vishnu.campalette.data.PalettePhoto
+import com.vishnu.campalette.data.PhotoStore
 import com.vishnu.campalette.data.StudyDeletion
+import com.vishnu.campalette.data.StudyJson
 import com.vishnu.campalette.data.deletionOf
 import com.vishnu.campalette.data.libraryIdentity
 import com.vishnu.campalette.data.restoring
@@ -17,15 +23,20 @@ import com.vishnu.campalette.data.withSaved
 import com.vishnu.campalette.data.without
 import com.vishnu.campalette.ui.AtelierData
 import com.vishnu.campalette.ui.HarmonyMode
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -38,6 +49,7 @@ data class PaletteWorkspaceState(
     val palette: List<PaletteColor> = emptyList(),
     val name: String = "",
     val source: String = "",
+    val photo: PalettePhoto? = null,
     val selectedHex: String? = null,
     /** The harmony currently applied, or null while the palette shows its own colors. */
     val harmonyMode: HarmonyMode? = null,
@@ -47,6 +59,9 @@ data class PaletteWorkspaceState(
     /** Identity of the saved entry this workspace edits, or null when it was never saved. */
     val savedIdentity: String? = null
 )
+
+/** Something about the stored library that the user should hear about. */
+enum class LibraryNotice { Repaired, Incomplete, SaveFailed, PhotoFailed }
 
 data class ColorDeletion(
     val color: PaletteColor,
@@ -88,9 +103,24 @@ class PaletteViewModel(
     private val savedStateHandle: SavedStateHandle
 ) : AndroidViewModel(application) {
     private val repository = CampaletteRepository(application)
+    val photos = PhotoStore(File(application.filesDir, "photos"))
     private val libraryReady = CompletableDeferred<Unit>()
     private val persistenceMutex = Mutex()
     private var workspacePersistJob: Job? = null
+
+    /** False when the library could not be read at all, so saving would replace what is there. */
+    private var canStore = true
+
+    /** Deletions that can still be undone. Their photos have to stay until then. */
+    private val undoable = mutableSetOf<StudyDeletion>()
+
+    private val _notices = Channel<LibraryNotice>(Channel.BUFFERED)
+    val notices: Flow<LibraryNotice> = _notices.receiveAsFlow()
+
+    /** Naming a color takes a while, and every search asks about all of them. */
+    private val searchTerms = HashMap<Int, SearchTerms>()
+
+    private class SearchTerms(val name: String, val words: ColorWords)
 
     private val _workspace = MutableStateFlow(restoreWorkspace(savedStateHandle))
     val workspace: StateFlow<PaletteWorkspaceState> = _workspace
@@ -111,11 +141,7 @@ class PaletteViewModel(
         val savedIdentities = storage.saved.mapTo(mutableSetOf(), PaletteStudy::libraryIdentity)
         val visible = (storage.saved + storage.history)
             .distinctBy(PaletteStudy::libraryIdentity)
-            .filter { study ->
-                controls.searchQuery.isBlank() ||
-                    study.name.contains(controls.searchQuery, ignoreCase = true) ||
-                    study.colors.any { it.hexCode.contains(controls.searchQuery, ignoreCase = true) }
-            }
+            .filter { study -> study.matches(controls.searchQuery.trim()) }
             .filter { study ->
                 when (controls.selectedFilter) {
                     "camera" -> study.source.contains("camera", ignoreCase = true) ||
@@ -147,19 +173,25 @@ class PaletteViewModel(
 
     init {
         viewModelScope.launch {
-            val snapshot = try {
+            val loaded = try {
                 repository.loadLibrary()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                PaletteLibrarySnapshot(emptyList(), emptyList())
+                canStore = false
+                LoadedLibrary(PaletteLibrarySnapshot(emptyList(), emptyList()), LibraryCondition.Incomplete)
             }
             _libraryStorage.value = LibraryStorageState(
-                saved = snapshot.saved,
-                history = snapshot.history,
+                saved = loaded.snapshot.saved,
+                history = loaded.snapshot.history,
                 isLoaded = true
             )
             libraryReady.complete(Unit)
+            when (loaded.condition) {
+                LibraryCondition.Healthy -> deleteUnusedPhotos()
+                LibraryCondition.Repaired -> _notices.send(LibraryNotice.Repaired)
+                LibraryCondition.Incomplete -> _notices.send(LibraryNotice.Incomplete)
+            }
         }
     }
 
@@ -167,7 +199,8 @@ class PaletteViewModel(
         palette: List<PaletteColor>,
         name: String,
         source: String,
-        latestCapturedStudy: PaletteStudy
+        latestCapturedStudy: PaletteStudy,
+        photo: PalettePhoto? = latestCapturedStudy.photo
     ) {
         val savedIdentity = latestCapturedStudy.libraryIdentity().takeIf { identity ->
             _libraryStorage.value.saved.any { it.libraryIdentity() == identity }
@@ -178,6 +211,7 @@ class PaletteViewModel(
                 palette = palette.uniqueColors(),
                 name = name,
                 source = source,
+                photo = photo,
                 selectedHex = palette.firstOrNull()?.hexCode,
                 harmonyMode = null,
                 beforeHarmony = null,
@@ -195,7 +229,12 @@ class PaletteViewModel(
      * Starts a new palette from a sampled color. It is never treated as an edit of the palette it
      * replaces, so saving it cannot overwrite an entry the user already saved.
      */
-    fun startSampledPalette(colors: List<PaletteColor>, name: String, source: String) {
+    fun startSampledPalette(
+        colors: List<PaletteColor>,
+        name: String,
+        source: String,
+        photo: PalettePhoto? = null
+    ) {
         val cleaned = colors.uniqueColors()
         updateWorkspace {
             it.copy(
@@ -203,6 +242,7 @@ class PaletteViewModel(
                 palette = cleaned,
                 name = name,
                 source = source,
+                photo = photo,
                 selectedHex = cleaned.firstOrNull()?.hexCode,
                 harmonyMode = null,
                 beforeHarmony = null,
@@ -224,7 +264,7 @@ class PaletteViewModel(
                 source = source,
                 selectedHex = cleaned.firstOrNull()?.hexCode,
                 harmonyMode = mode,
-                beforeHarmony = it.beforeHarmony ?: PaletteStudy(it.name, it.palette, source = it.source)
+                beforeHarmony = it.beforeHarmony ?: PaletteStudy(it.name, it.palette, source = it.source, photo = it.photo)
             )
         }
     }
@@ -265,6 +305,8 @@ class PaletteViewModel(
         val current = _workspace.value
         val index = current.palette.indexOfFirst { it.hexCode == color.hexCode }
         if (index < 0) return null
+        // The palette's own copy knows where in the photo the color was found.
+        val removed = current.palette[index]
         val remaining = current.palette.filterNot { it.hexCode == color.hexCode }
         if (keepAtLeastOne && remaining.isEmpty()) return null
         updateWorkspace {
@@ -275,7 +317,7 @@ class PaletteViewModel(
                     ?: remaining.firstOrNull()?.hexCode
             )
         }
-        return ColorDeletion(color, index, current.paletteId)
+        return ColorDeletion(removed, index, current.paletteId)
     }
 
     /** Does nothing once another palette has taken the place of the one the color came from. */
@@ -332,7 +374,30 @@ class PaletteViewModel(
         return uniqueName(name, (library.saved + library.history).mapTo(mutableSetOf()) { it.name })
     }
 
+    /**
+     * Puts the workspace into the history unless the library already has it. Called when something
+     * from outside, such as a shared photo, is about to replace a palette that is being edited.
+     */
+    fun keepWorkspace(name: String) {
+        val current = _workspace.value
+        val study = PaletteStudy(
+            name = current.name.ifBlank { name },
+            colors = current.palette,
+            capturedAt = AtelierData.timestampLabel(),
+            source = current.source,
+            photo = current.photo
+        )
+        val identity = study.libraryIdentity()
+        val library = _libraryStorage.value
+        if (study.colors.isEmpty() || (library.saved + library.history).any { it.libraryIdentity() == identity }) return
+        recordHistory(study.copy(name = uniqueStudyName(study.name)))
+    }
+
+    /** Makes sure the workspace's photo is still there if the app is closed while editing. */
+    fun keepWorkspacePhoto() = keepPhoto(_workspace.value.photo)
+
     fun recordHistory(study: PaletteStudy) {
+        keepPhoto(study.photo)
         mutateLibrary { current ->
             current.copy(
                 history = (listOf(study) + current.history)
@@ -345,6 +410,7 @@ class PaletteViewModel(
     /** Saves a library entry without touching other entries that share its name. */
     fun saveStudy(study: PaletteStudy) {
         if (study.colors.isEmpty()) return
+        keepPhoto(study.photo)
         val cleaned = study.copy(colors = study.colors.uniqueColors())
         val identity = cleaned.libraryIdentity()
         mutateLibrary { current ->
@@ -365,6 +431,7 @@ class PaletteViewModel(
      */
     fun saveWorkspace(study: PaletteStudy) {
         if (study.colors.isEmpty()) return
+        keepPhoto(study.photo)
         val cleaned = study.copy(colors = study.colors.uniqueColors())
         // The save waits for the library to load, and the workspace may move on in the meantime.
         val origin = _workspace.value
@@ -399,12 +466,57 @@ class PaletteViewModel(
     /** Returns the deletion so the caller can undo exactly this one. */
     fun deleteStudy(study: PaletteStudy): StudyDeletion {
         val deletion = _libraryStorage.value.snapshot().deletionOf(study)
+        undoable += deletion
         mutateLibrary { it.with(it.snapshot().without(deletion)) }
         return deletion
     }
 
     fun undoDeleteStudy(deletion: StudyDeletion) {
         mutateLibrary { it.with(it.snapshot().restoring(deletion)) }
+        undoable -= deletion
+    }
+
+    /** Ends the chance to undo [deletion], and deletes its photo with it. */
+    fun finishDeletion(deletion: StudyDeletion) {
+        undoable -= deletion
+        viewModelScope.launch { deleteUnusedPhotos() }
+    }
+
+    private suspend fun deleteUnusedPhotos() {
+        libraryReady.await()
+        if (!canStore) return
+        photos.deleteUnused {
+            val library = _libraryStorage.value
+            val workspace = _workspace.value
+            val deleted = undoable.flatMap { listOfNotNull(it.saved?.value, it.history?.value) }
+            (library.saved + library.history + deleted)
+                .mapNotNullTo(mutableSetOf()) { it.photo?.id }
+                .apply {
+                    workspace.photo?.let { add(it.id) }
+                    workspace.beforeHarmony?.photo?.let { add(it.id) }
+                    workspace.latestCapturedStudy?.photo?.let { add(it.id) }
+                }
+        }
+    }
+
+    private fun keepPhoto(photo: PalettePhoto?) {
+        if (photo == null) return
+        viewModelScope.launch {
+            if (!photos.persist(photo)) _notices.send(LibraryNotice.PhotoFailed)
+        }
+    }
+
+    private fun PaletteStudy.matches(query: String): Boolean {
+        if (query.isEmpty() || name.contains(query, ignoreCase = true)) return true
+        val terms = colors.map { color ->
+            searchTerms.getOrPut(color.color) {
+                SearchTerms(AtelierData.guessColorName(color.color), ColorWords(color.color))
+            }
+        }
+        val hex = query.removePrefix("#")
+        return colors.any { hex.isNotEmpty() && it.hexCode.contains(hex, ignoreCase = true) } ||
+            terms.any { it.name.contains(query, ignoreCase = true) } ||
+            ColorWords.match(query, terms.map(SearchTerms::words))
     }
 
     private fun updateWorkspace(transform: (PaletteWorkspaceState) -> PaletteWorkspaceState) {
@@ -421,11 +533,11 @@ class PaletteViewModel(
             val latestJson: String?
             val beforeHarmonyJson: String?
             withContext(Dispatchers.Default) {
-                workspaceJson = AtelierData.encodeStudyJson(
-                    listOf(PaletteStudy(next.name, next.palette, source = next.source))
+                workspaceJson = StudyJson.encode(
+                    listOf(PaletteStudy(next.name, next.palette, source = next.source, photo = next.photo))
                 )
-                latestJson = next.latestCapturedStudy?.let { AtelierData.encodeStudyJson(listOf(it)) }
-                beforeHarmonyJson = next.beforeHarmony?.let { AtelierData.encodeStudyJson(listOf(it)) }
+                latestJson = next.latestCapturedStudy?.let { StudyJson.encode(listOf(it)) }
+                beforeHarmonyJson = next.beforeHarmony?.let { StudyJson.encode(listOf(it)) }
             }
             savedStateHandle[KEY_WORKSPACE] = workspaceJson
             savedStateHandle[KEY_SELECTED_HEX] = next.selectedHex
@@ -441,9 +553,11 @@ class PaletteViewModel(
             libraryReady.await()
             val next = transform(_libraryStorage.value).copy(isLoaded = true)
             _libraryStorage.value = next
-            persistenceMutex.withLock {
-                repository.saveLibrary(next.snapshot())
+            // Closing the app must not cut a save short.
+            val isStored = canStore && withContext(NonCancellable) {
+                persistenceMutex.withLock { repository.saveLibrary(next.snapshot()) }
             }
+            if (!isStored) _notices.send(LibraryNotice.SaveFailed)
         }
     }
 
@@ -462,7 +576,7 @@ class PaletteViewModel(
 
         fun restoreWorkspace(handle: SavedStateHandle): PaletteWorkspaceState {
             fun storedStudy(key: String): PaletteStudy? =
-                handle.get<String>(key)?.let(AtelierData::decodeStudyJson)?.firstOrNull()
+                handle.get<String>(key)?.let(StudyJson::decode)?.firstOrNull()
 
             val study = storedStudy(KEY_WORKSPACE)
             val beforeHarmony = storedStudy(KEY_BEFORE_HARMONY)
@@ -473,6 +587,7 @@ class PaletteViewModel(
                 palette = study?.colors.orEmpty(),
                 name = study?.name.orEmpty(),
                 source = study?.source.orEmpty(),
+                photo = study?.photo,
                 selectedHex = handle[KEY_SELECTED_HEX],
                 harmonyMode = mode,
                 beforeHarmony = beforeHarmony.takeIf { mode != null },
