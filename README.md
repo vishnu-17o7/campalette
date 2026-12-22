@@ -5,11 +5,13 @@ Campalette is an Android color tool for designers, artists, developers, and phot
 ## What it does
 
 - Captures palettes with CameraX
-- Imports one image through Android's system photo picker
-- Samples an exact color from a captured frame
+- Imports one image through Android's system photo picker, or from another app's share menu
+- Keeps the photo with its palette and lights up where each color was found
+- Samples the color of a surface, ignoring camera noise and nearby edges
 - Builds analogous, complementary, and tonal harmonies
 - Reorders, removes, inspects, and names palette colors
-- Saves palettes and capture history on the device
+- Saves palettes and capture history on the device, with a backup copy that repairs damage
+- Searches by name, hex value, or color word
 - Previews common color-vision differences
 - Shares palette images and copies HEX values
 - Exports CSS, Swift, Android XML, and Figma JSON

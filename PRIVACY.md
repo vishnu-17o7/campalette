@@ -1,15 +1,16 @@
 # Campalette Privacy Policy
 
 Effective date: July 17, 2026  
-Last updated: September 5, 2026
+Last updated: December 22, 2026
 
 Campalette is an offline-first color capture and palette design app. This policy explains what the app accesses and how that information is handled.
 
 ## Data Campalette accesses
 
-- **Camera:** When you grant camera permission, Campalette uses the live camera preview and captured frames to extract colors. Camera images are processed on your device and are not uploaded by Campalette.
-- **Photos you select:** The system photo picker lets you choose a specific image for palette extraction. Campalette does not request access to your full photo library.
-- **Palette data and settings:** Saved palettes, capture history, and preferences are stored locally on your device. If Android backup or device-to-device transfer is enabled on your device, this small app-state file may be included in a backup controlled by your platform account.
+- **Camera:** When you grant camera permission, Campalette uses the live camera preview and captured frames to extract colors. Images are processed on your device and are not uploaded by Campalette.
+- **Photos you select or share:** The system photo picker lets you choose a specific image for palette extraction. You can also send one to Campalette from another app's share menu. Campalette does not request access to your full photo library.
+- **Photos kept with palettes:** Campalette keeps a reduced copy of the photo or camera frame a palette came from, so it can show where each color was found. Copies are stored in the app's private storage, are not added to your gallery, and do not contain the location or camera details of the original. They are not part of cloud backups. A direct transfer to a new device can include them.
+- **Palette data and settings:** Saved palettes, capture history, and preferences are stored locally on your device. A second copy is kept there to repair the library if it is ever damaged. If Android backup or device-to-device transfer is enabled on your device, this small app-state file may be included in a backup controlled by your platform account.
 
 Campalette does not read your advertising ID, contacts, location, SMS, call log, or full media library.
 
@@ -28,7 +29,7 @@ You can revoke camera access or disable haptics at any time in Android or Campal
 
 ## Data deletion
 
-Uninstalling Campalette removes its local app data. If Android backup is enabled, you can manage or delete device backups through your Google account settings.
+Deleting a palette also deletes its photo, unless another palette still uses it. Uninstalling Campalette removes all of its local app data. If Android backup is enabled, you can manage or delete device backups through your Google account settings.
 
 ## Children's privacy
 

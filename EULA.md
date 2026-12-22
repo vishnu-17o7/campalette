@@ -1,6 +1,6 @@
 # Campalette Terms of Use
 
-Last updated: September 5, 2026
+Last updated: December 22, 2026
 
 These terms apply when you install or use Campalette on an Android device.
 
@@ -16,7 +16,7 @@ Palettes, names, and settings you create on your device belong to you. Campalett
 
 ## On-device processing
 
-Camera frames and photos you select are processed on your device. Campalette does not operate a server and does not upload that media to the developer. If you use Android’s share sheet, the app or service you choose receives only the palette image or text you shared.
+Camera frames and photos you select are processed on your device. A reduced copy of the photo is kept in the app’s private storage with its palette. Campalette does not operate a server and does not upload that media to the developer. If you use Android’s share sheet, the app or service you choose receives only the palette image or text you shared.
 
 See the [Privacy Policy](PRIVACY.md) for details.
 

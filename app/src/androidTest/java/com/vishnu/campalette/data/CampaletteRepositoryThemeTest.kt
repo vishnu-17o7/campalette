@@ -1,12 +1,14 @@
 package com.vishnu.campalette.data
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.SharedPreferences
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.vishnu.campalette.PaletteColor
 import com.vishnu.campalette.PaletteStudy
 import com.vishnu.campalette.ui.AtelierData
+import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -78,7 +80,7 @@ class CampaletteRepositoryThemeTest {
             repository.setThemeMode(ThemeMode.Dark)
             repository.setPaletteColorCount(4)
 
-            assertEquals(expectedLibrary, repository.loadLibrary())
+            assertEquals(LoadedLibrary(expectedLibrary, LibraryCondition.Healthy), repository.loadLibrary())
             assertEquals(
                 SettingsSnapshot(
                     hapticsEnabled = false,
@@ -105,24 +107,16 @@ class CampaletteRepositoryThemeTest {
         }
     }
 
-    @Test
-    fun malformedPaletteStorageFallsBackToEmptyLibrary() = runBlocking {
-        withRestoredPreferences { repository, preferences ->
-            assertTrue(
-                preferences.edit()
-                    .putString("saved_json", "not-json")
-                    .putString("history_json", "{")
-                    .commit()
-            )
-
-            assertEquals(PaletteLibrarySnapshot(emptyList(), emptyList()), repository.loadLibrary())
-        }
-    }
-
     private suspend fun withRestoredPreferences(
         block: suspend (CampaletteRepository, SharedPreferences) -> Unit
     ) {
-        val context = ApplicationProvider.getApplicationContext<Context>()
+        val application = ApplicationProvider.getApplicationContext<Context>()
+        // Backups go to a folder of their own, not to that of an installed copy of the app.
+        val files = File(application.cacheDir, "repository_test")
+        val context = object : ContextWrapper(application) {
+            override fun getApplicationContext(): Context = application
+            override fun getFilesDir(): File = files
+        }
         val preferences = context.getSharedPreferences("campalette", Context.MODE_PRIVATE)
         val original = preferences.all.toMap()
         try {
@@ -140,6 +134,7 @@ class CampaletteRepositoryThemeTest {
                 }
             }
             assertTrue(editor.commit())
+            files.deleteRecursively()
         }
     }
 

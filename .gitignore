@@ -28,6 +28,7 @@ bin/
 gen/
 out/
 .gradle/
+.gradle-home/
 build/
 gradle-app.setting
 !gradle-wrapper.jar

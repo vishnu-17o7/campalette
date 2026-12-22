@@ -1,42 +1,65 @@
 package com.vishnu.campalette.ui
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.ImageFormat
 import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Typeface
 import android.graphics.YuvImage
+import android.os.Build
+import android.text.TextPaint
+import android.text.TextUtils
 import android.util.Log
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.core.content.ContextCompat
+import androidx.core.content.res.ResourcesCompat
+import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.get
 import androidx.core.graphics.scale
 import androidx.core.graphics.toColorInt
+import androidx.core.graphics.withClip
 import androidx.palette.graphics.Palette
 import com.vishnu.campalette.BuildConfig
 import com.vishnu.campalette.MainActivity
 import com.vishnu.campalette.PaletteColor
 import com.vishnu.campalette.PaletteStudy
 import com.vishnu.campalette.R
+import com.vishnu.campalette.color.ColorSampler
+import com.vishnu.campalette.color.Oklab
+import com.vishnu.campalette.color.PhotoColorMap
+import com.vishnu.campalette.color.PhotoSpot
+import com.vishnu.campalette.data.PalettePhoto
 import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ExecutorService
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import kotlin.coroutines.cancellation.CancellationException
-import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.sin
-import kotlin.math.PI
+
+/** A color read from a photo or camera frame, and where in [bitmap] it was. */
+class ColorSample(val color: Int, val spot: PhotoSpot, val bitmap: Bitmap)
 
 object AtelierData {
     fun takePhoto(
@@ -83,16 +106,40 @@ object AtelierData {
     const val DEFAULT_PALETTE_COLOR_COUNT = 7
     private const val PALETTE_EXTRACT_MAX_DIMENSION = 256
 
+    /** Lab distance below which two swatches read as the same color side by side. */
+    private const val MIN_DISTINCT_LAB_DISTANCE = 9.0
+
+    private fun labDistance(colorA: Int, colorB: Int): Double {
+        val labA = DoubleArray(3)
+        val labB = DoubleArray(3)
+        ColorUtils.colorToLAB(colorA, labA)
+        ColorUtils.colorToLAB(colorB, labB)
+        return ColorUtils.distanceEuclidean(labA, labB)
+    }
+
+    /**
+     * Skips blown highlights and crushed shadows, which would otherwise dominate most photos.
+     *
+     * This replaces AndroidX Palette's default filter, which also drops muted oranges and would
+     * lose wood, leather, sand, and terracotta.
+     */
+    private val extremeLightnessFilter = Palette.Filter { _, hsl -> hsl[2] > 0.05f && hsl[2] < 0.95f }
+
+    private val Palette.Swatch.isExtremeLightness: Boolean
+        get() = !extremeLightnessFilter.isAllowed(rgb, hsl)
+
     /**
      * Extracts up to [colorCount] colors from [bitmap].
      *
      * The classic named swatches (dominant, vibrant, muted, ...) are used first, in
      * priority order, since they read well in the UI. If the caller asks for more
      * colors than those seven targets provide - or a photo is missing some of them -
-     * remaining slots are filled from the next most populous distinct swatches.
+     * remaining slots are filled from the next most populous distinct swatches. Near-black
+     * and near-white come after those, so a plain white wall still produces a palette. Colors that
+     * look the same as one already picked are only used when nothing else is left.
      */
     suspend fun extractColorPalette(
-        activity: MainActivity,
+        context: Context,
         bitmap: Bitmap,
         colorCount: Int = DEFAULT_PALETTE_COLOR_COUNT
     ): List<PaletteColor> = withContext(Dispatchers.Default) {
@@ -100,42 +147,80 @@ object AtelierData {
         // Palette.Builder still copies/scales its input; shrink large photos first.
         val source = downscaleBitmap(bitmap, PALETTE_EXTRACT_MAX_DIMENSION)
         try {
+            val quantizedColorCount = max(targetCount * 4, 16)
             val palette = Palette.Builder(source)
-                .maximumColorCount(max(targetCount * 4, 16))
+                .maximumColorCount(quantizedColorCount)
+                .clearFilters()
+                .addFilter(extremeLightnessFilter)
                 .generate()
             val colors = mutableListOf<PaletteColor>()
-            val usedRgb = mutableSetOf<Int>()
+            val nearDuplicates = mutableListOf<Int>()
 
-            fun addColor(nameRes: Int, rgb: Int?) {
-                if (colors.size >= targetCount) return
-                val value = rgb ?: return
-                if (!usedRgb.add(value)) return
-                colors.add(paletteColor(activity.getString(nameRes), value))
-            }
-
-            addColor(R.string.dominant_color, palette.dominantSwatch?.rgb)
-            addColor(R.string.vibrant_color, palette.vibrantSwatch?.rgb)
-            addColor(R.string.muted_color, palette.mutedSwatch?.rgb)
-            addColor(R.string.light_vibrant, palette.lightVibrantSwatch?.rgb)
-            addColor(R.string.dark_vibrant, palette.darkVibrantSwatch?.rgb)
-            addColor(R.string.light_muted, palette.lightMutedSwatch?.rgb)
-            addColor(R.string.dark_muted, palette.darkMutedSwatch?.rgb)
-
-            if (colors.size < targetCount) {
-                val extraSwatches = palette.swatches
-                    .sortedByDescending { it.population }
-                    .filter { usedRgb.add(it.rgb) }
-                for (swatch in extraSwatches) {
-                    if (colors.size >= targetCount) break
-                    val label = activity.getString(R.string.additional_color, colors.size + 1)
-                    colors.add(paletteColor(label, swatch.rgb))
+            fun addColor(rgb: Int?, name: (position: Int) -> String) {
+                if (colors.size >= targetCount || rgb == null) return
+                if (colors.any { labDistance(it.color, rgb) < MIN_DISTINCT_LAB_DISTANCE }) {
+                    nearDuplicates.add(rgb)
+                } else {
+                    colors.add(paletteColor(name(colors.size + 1), rgb))
                 }
             }
 
-            colors
+            fun fillFrom(swatches: List<Palette.Swatch>) {
+                swatches.sortedByDescending { it.population }.forEach { swatch ->
+                    addColor(swatch.rgb) { context.getString(R.string.additional_color, it) }
+                }
+            }
+
+            listOf(
+                R.string.dominant_color to palette.dominantSwatch,
+                R.string.vibrant_color to palette.vibrantSwatch,
+                R.string.muted_color to palette.mutedSwatch,
+                R.string.light_vibrant to palette.lightVibrantSwatch,
+                R.string.dark_vibrant to palette.darkVibrantSwatch,
+                R.string.light_muted to palette.lightMutedSwatch,
+                R.string.dark_muted to palette.darkMutedSwatch
+            ).forEach { (nameRes, swatch) -> addColor(swatch?.rgb) { context.getString(nameRes) } }
+
+            fillFrom(palette.swatches)
+            if (colors.size < targetCount) {
+                val unfiltered = Palette.Builder(source)
+                    .maximumColorCount(quantizedColorCount)
+                    .clearFilters()
+                    .generate()
+                fillFrom(unfiltered.swatches.filter { it.isExtremeLightness })
+            }
+            nearDuplicates.distinct().filterNot { rgb -> colors.any { it.color == rgb } }
+                .take(targetCount - colors.size)
+                .forEach { rgb ->
+                    colors.add(paletteColor(context.getString(R.string.additional_color, colors.size + 1), rgb))
+                }
+
+            colors.placedIn(source)
         } finally {
             if (source !== bitmap) source.recycle()
         }
+    }
+
+    /**
+     * Replaces the rounded values that quantizing leaves behind with the colors the photo really
+     * has, and notes where in the photo each of them is.
+     */
+    private fun List<PaletteColor>.placedIn(photo: Bitmap): List<PaletteColor> {
+        val pixels = IntArray(photo.width * photo.height)
+        photo.getPixels(pixels, 0, photo.width, 0, 0, photo.width, photo.height)
+        val map = PhotoColorMap(pixels, photo.width, photo.height)
+        val exact = toMutableList()
+        forEachIndexed { index, rounded ->
+            val color = map.refine(rounded.color)
+            // Two rounded colors can turn out to be the same one. Keep them apart in that case.
+            val isTooClose = exact.withIndex().any { (other, neighbor) ->
+                other != index && labDistance(neighbor.color, color) <
+                    min(MIN_DISTINCT_LAB_DISTANCE, labDistance(neighbor.color, rounded.color))
+            }
+            if (!isTooClose) exact[index] = paletteColor(rounded.name, color)
+        }
+        val spots = map.locate(exact.map(PaletteColor::color))
+        return exact.mapIndexed { index, color -> color.copy(spot = spots[index]) }
     }
 
     fun generatePaletteFromSeedColor(activity: MainActivity, seedColor: Int): List<PaletteColor> {
@@ -167,24 +252,39 @@ object AtelierData {
         ).map { (name, color) -> paletteColor(name, color) }
     }
 
-    fun sampleColorFromBitmap(
+    /** Radius of the circle on screen that one sample reads, in dp. The magnifier draws the same one. */
+    const val SAMPLE_RADIUS = 5f
+
+    /**
+     * Reads the color under a finger from a photo that fills [containerSize] the way
+     * `ContentScale.Crop` does. [radius] is in pixels on screen.
+     */
+    fun sampleColor(
         bitmap: Bitmap,
         touchPoint: androidx.compose.ui.geometry.Offset,
-        containerSize: androidx.compose.ui.unit.IntSize
-    ): Int? {
+        containerSize: androidx.compose.ui.unit.IntSize,
+        radius: Float
+    ): ColorSample? {
         if (containerSize.width == 0 || containerSize.height == 0) return null
         val scale = max(
             containerSize.width.toFloat() / bitmap.width.toFloat(),
             containerSize.height.toFloat() / bitmap.height.toFloat()
         )
-        val displayedWidth = bitmap.width * scale
-        val displayedHeight = bitmap.height * scale
-        val offsetX = (displayedWidth - containerSize.width) / 2f
-        val offsetY = (displayedHeight - containerSize.height) / 2f
-        val bitmapX = ((touchPoint.x + offsetX) / scale).toInt()
-        val bitmapY = ((touchPoint.y + offsetY) / scale).toInt()
-        if (bitmapX !in 0 until bitmap.width || bitmapY !in 0 until bitmap.height) return null
-        return bitmap[bitmapX, bitmapY]
+        val x = (touchPoint.x + (bitmap.width * scale - containerSize.width) / 2f) / scale
+        val y = (touchPoint.y + (bitmap.height * scale - containerSize.height) / 2f) / scale
+        if (x < 0f || y < 0f || x >= bitmap.width || y >= bitmap.height) return null
+
+        // Copy out just the neighborhood of the finger instead of the whole photo.
+        val reach = radius / scale
+        val margin = reach.toInt() + 2
+        val left = (x.toInt() - margin).coerceAtLeast(0)
+        val top = (y.toInt() - margin).coerceAtLeast(0)
+        val width = (x.toInt() + margin + 1).coerceAtMost(bitmap.width) - left
+        val height = (y.toInt() + margin + 1).coerceAtMost(bitmap.height) - top
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, left, top, width, height)
+        val color = ColorSampler.sample(pixels, width, height, x - left, y - top, reach) ?: return null
+        return ColorSample(color, PhotoSpot(x / bitmap.width, y / bitmap.height), bitmap)
     }
 
     fun nearestPaletteIndex(targetColor: Int, palette: List<PaletteColor>): Int {
@@ -267,13 +367,15 @@ object AtelierData {
     fun createCapturedStudy(
         name: String,
         colors: List<PaletteColor>,
-        source: String = "Live Camera"
+        source: String = "Live Camera",
+        photo: PalettePhoto? = null
     ): PaletteStudy = PaletteStudy(
         name = name,
         colors = colors,
         note = "Captured from the current camera study.",
         capturedAt = timestampLabel(),
-        source = source
+        source = source,
+        photo = photo
     )
 
     fun harmonyPalette(activity: MainActivity, seedColor: Int, mode: HarmonyMode): List<PaletteColor> {
@@ -348,99 +450,16 @@ object AtelierData {
         val ratio = min(maxDimension.toFloat() / width, maxDimension.toFloat() / height)
         val newWidth = (width * ratio).toInt().coerceAtLeast(1)
         val newHeight = (height * ratio).toInt().coerceAtLeast(1)
-        return bitmap.scale(newWidth, newHeight)
-    }
-
-    fun encodeStudyJson(studies: List<PaletteStudy>): String {
-        return JSONArray().apply {
-            studies.forEach { study ->
-                put(JSONObject().apply {
-                    put("n", study.name)
-                    put("nt", study.note)
-                    put("c", study.capturedAt)
-                    put("s", study.source)
-                    put("cl", JSONArray().apply {
-                        study.colors.forEach { color ->
-                            put(JSONObject().apply {
-                                put("nm", color.name)
-                                put("h", color.color)
-                                put("hx", color.hexCode)
-                                put("r", color.red)
-                                put("g", color.green)
-                                put("b", color.blue)
-                            })
-                        }
-                    })
-                })
-            }
-        }.toString()
-    }
-
-    fun decodeStudyJson(json: String): List<PaletteStudy> {
-        if (json.isBlank() || json == "[]" || json == "null") return emptyList()
-        return try {
-            val array = JSONArray(json)
-            buildList {
-                for (studyIndex in 0 until array.length()) {
-                    val stored = array.getJSONObject(studyIndex)
-                    val storedColors = stored.optJSONArray("cl") ?: JSONArray()
-                    val colors = buildList {
-                        for (colorIndex in 0 until storedColors.length()) {
-                            val color = storedColors.getJSONObject(colorIndex)
-                            add(PaletteColor(
-                                name = color.optString("nm"),
-                                color = color.optInt("h"),
-                                hexCode = color.optString("hx"),
-                                red = color.optInt("r"),
-                                green = color.optInt("g"),
-                                blue = color.optInt("b")
-                            ))
-                        }
-                    }
-                    add(PaletteStudy(
-                        name = stored.optString("n"),
-                        colors = colors,
-                        note = stored.optString("nt"),
-                        capturedAt = stored.optString("c"),
-                        source = stored.optString("s")
-                    ))
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            decodeLegacyStudyJson(json)
+        // One big step would skip most of the pixels. Halving blends all of them in.
+        var current = bitmap
+        while (current.width >= newWidth * 2 && current.height >= newHeight * 2) {
+            val half = current.scale(current.width / 2, current.height / 2)
+            if (current !== bitmap) current.recycle()
+            current = half
         }
-    }
-
-    private fun decodeLegacyStudyJson(json: String): List<PaletteStudy> {
-        val studies = mutableListOf<PaletteStudy>()
-        try {
-            val blockRegex = Regex("""\{"n":"([^"]+)","c":"([^"]+)","s":"([^"]+)","cl":\[(.*?)\]\}""")
-            blockRegex.findAll(json).forEach { match ->
-                val name = match.groupValues[1]
-                val capturedAt = match.groupValues[2]
-                val source = match.groupValues[3]
-                val colorsRaw = match.groupValues[4]
-                val colors = mutableListOf<PaletteColor>()
-                val colorRegex = Regex("""\{"nm":"([^"]+)","h":(-?\d+),"hx":"([^"]+)","r":(\d+),"g":(\d+),"b":(\d+)\}""")
-                colorRegex.findAll(colorsRaw).forEach { cm ->
-                    colors.add(PaletteColor(
-                        name = cm.groupValues[1],
-                        color = cm.groupValues[2].toInt(),
-                        hexCode = cm.groupValues[3],
-                        red = cm.groupValues[4].toInt(),
-                        green = cm.groupValues[5].toInt(),
-                        blue = cm.groupValues[6].toInt()
-                    ))
-                }
-                studies.add(PaletteStudy(name = name, colors = colors, capturedAt = capturedAt, source = source))
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-        }
-        return studies
+        val result = current.scale(newWidth, newHeight)
+        if (current !== bitmap && current !== result) current.recycle()
+        return result
     }
 
     private fun Int.toHexCode(): String = String.format("#%06X", 0xFFFFFF and this)
@@ -490,6 +509,10 @@ object AtelierData {
         return android.graphics.Color.rgb(r.coerceIn(0, 255), g.coerceIn(0, 255), b.coerceIn(0, 255))
     }
 
+    /**
+     * Tints, shades, and tones of [seedColor]. Each list holds distinct colors other than the seed,
+     * so white has no tints and black has no shades.
+     */
     fun generateRelatedColors(seedColor: Int): Triple<List<PaletteColor>, List<PaletteColor>, List<PaletteColor>> {
         val hsv = FloatArray(3)
         android.graphics.Color.colorToHSV(seedColor, hsv)
@@ -511,13 +534,14 @@ object AtelierData {
             val newV = hsv[2] + (0.5f - hsv[2]) * t
             paletteColor("Tone $i", android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], newS.coerceIn(0f, 1f), newV.coerceIn(0f, 1f))))
         }
-        return Triple(tints, shades, tones)
+        fun List<PaletteColor>.distinctFromSeed() = distinctBy { it.hexCode }
+            .filterNot { it.hexCode == seedColor.toHexCode() }
+        return Triple(tints.distinctFromSeed(), shades.distinctFromSeed(), tones.distinctFromSeed())
     }
 
     private val namedColors = listOf(
         "Maroon" to 0xFF800000.toInt(),
         "Dark Red" to 0xFF8B0000.toInt(),
-        "Brown" to 0xFFA52A2A.toInt(),
         "Firebrick" to 0xFFB22222.toInt(),
         "Crimson" to 0xFFDC143C.toInt(),
         "Red" to 0xFFFF0000.toInt(),
@@ -644,78 +668,81 @@ object AtelierData {
         "Silver" to 0xFFC0C0C0.toInt(),
         "Light Gray" to 0xFFD3D3D3.toInt(),
         "Gainsboro" to 0xFFDCDCDC.toInt(),
-        "Crimson" to 0xFFDC143C.toInt(),
         "Cyan" to 0xFF00FFFF.toInt(),
         "Aquamarine" to 0xFF7FFFD4.toInt(),
         "Medium Aquamarine" to 0xFF66CDAA.toInt(),
         "Pale Green" to 0xFF98FB98.toInt(),
         "Light Green" to 0xFF90EE90.toInt(),
         "Dark Sea Green" to 0xFF8FBC8F.toInt(),
-        "Sea Green" to 0xFF2E8B57.toInt(),
-        "Rosy Brown" to 0xFFBC8F8F.toInt(),
-        "Sandy Brown" to 0xFFF4A460.toInt(),
-        "Peru" to 0xFFCD853F.toInt(),
-        "Chocolate" to 0xFFD2691E.toInt(),
-        "Saddle Brown" to 0xFF8B4513.toInt(),
-        "Sienna" to 0xFFA0522D.toInt(),
-        "Burlywood" to 0xFFDEB887.toInt(),
-        "Tan" to 0xFFD2B48C.toInt(),
-        "Wheat" to 0xFFF5DEB3.toInt(),
-        "Navajo White" to 0xFFFFDEAD.toInt(),
-        "Bisque" to 0xFFFFE4C4.toInt(),
-        "Blanched Almond" to 0xFFFFEBCD.toInt(),
-        "Antique White" to 0xFFFAEBD7.toInt(),
-        "Linen" to 0xFFFAF0E6.toInt(),
-        "Old Lace" to 0xFFFDF5E6.toInt(),
-        "Floral White" to 0xFFFFFAF0.toInt(),
-        "Ivory" to 0xFFFFFFF0.toInt(),
-        "Honeydew" to 0xFFF0FFF0.toInt(),
-        "Mint Cream" to 0xFFF5FFFA.toInt(),
-        "Azure" to 0xFFF0FFFF.toInt(),
-        "Alice Blue" to 0xFFF0F8FF.toInt(),
-        "Ghost White" to 0xFFF8F8FF.toInt(),
-        "White Smoke" to 0xFFF5F5F5.toInt(),
-        "Seashell" to 0xFFFFF5EE.toInt(),
-        "Beige" to 0xFFF5F5DC.toInt(),
-        "Cornsilk" to 0xFFFFF8DC.toInt(),
-        "Lemon Chiffon" to 0xFFFFFACD.toInt(),
-        "Papaya Whip" to 0xFFFFEFD5.toInt(),
-        "Peach Puff" to 0xFFFFDAB9.toInt(),
-        "Moccasin" to 0xFFFFE4B5.toInt(),
-        "Pale Goldenrod" to 0xFFEEE8AA.toInt(),
-        "Misty Rose" to 0xFFFFE4E1.toInt(),
-        "Lavender Blush" to 0xFFFFF0F5.toInt(),
-        "Snow" to 0xFFFFFAFA.toInt(),
-        "White" to 0xFFFFFFFF.toInt(),
-        "Black" to 0xFF000000.toInt(),
-        "Dark Slate Gray" to 0xFF2F4F4F.toInt(),
-        "Dim Gray" to 0xFF696969.toInt(),
-        "Slate Gray" to 0xFF708090.toInt(),
-        "Light Slate Gray" to 0xFF778899.toInt(),
-        "Gray" to 0xFF808080.toInt(),
-        "Dark Gray" to 0xFFA9A9A9.toInt(),
-        "Silver" to 0xFFC0C0C0.toInt(),
-        "Light Gray" to 0xFFD3D3D3.toInt(),
-        "Gainsboro" to 0xFFDCDCDC.toInt()
+        // The CSS names above have almost no browns, earth tones, or tinted neutrals, which is what
+        // most real photos are made of.
+        "Brown" to 0xFF7B4B2A.toInt(),
+        "Dark Brown" to 0xFF4A3426.toInt(),
+        "Espresso" to 0xFF3B2A20.toInt(),
+        "Walnut" to 0xFF5D4532.toInt(),
+        "Umber" to 0xFF635147.toInt(),
+        "Coffee" to 0xFF6F4E37.toInt(),
+        "Bronze" to 0xFF7A6545.toInt(),
+        "Olive Gray" to 0xFF6E6A49.toInt(),
+        "Rosewood" to 0xFF714A4A.toInt(),
+        "Mocha" to 0xFF967259.toInt(),
+        "Camel" to 0xFFC19A6B.toInt(),
+        "Dark Taupe" to 0xFF4F443C.toInt(),
+        "Taupe" to 0xFF8B7E74.toInt(),
+        "Warm Gray" to 0xFF79695F.toInt(),
+        "Stone" to 0xFFA39E93.toInt(),
+        "Pebble" to 0xFFC8C2B6.toInt(),
+        "Sand" to 0xFFD2BE9A.toInt(),
+        "Bone" to 0xFFE0D8C8.toInt(),
+        "Cream" to 0xFFF7F0D8.toInt(),
+        "Clay" to 0xFFB66A50.toInt(),
+        "Terracotta" to 0xFFCC6B49.toInt(),
+        "Rust" to 0xFFA8401F.toInt(),
+        "Brick" to 0xFF9B3A2C.toInt(),
+        "Mahogany" to 0xFF5C1F1A.toInt(),
+        "Burgundy" to 0xFF700B2A.toInt(),
+        "Wine" to 0xFF5E2129.toInt(),
+        "Scarlet" to 0xFFC4140C.toInt(),
+        "Ochre" to 0xFFC17F24.toInt(),
+        "Mustard" to 0xFFD1A227.toInt(),
+        "Honey" to 0xFFE0A030.toInt(),
+        "Apricot" to 0xFFFBB98A.toInt(),
+        "Butter" to 0xFFF9E79F.toInt(),
+        "Dark Olive" to 0xFF4C4A24.toInt(),
+        "Moss" to 0xFF5F6B3A.toInt(),
+        "Sage" to 0xFF9CAF88.toInt(),
+        "Fern" to 0xFF4F7942.toInt(),
+        "Pine" to 0xFF1F4D3A.toInt(),
+        "Evergreen" to 0xFF123524.toInt(),
+        "Petrol" to 0xFF0B5563.toInt(),
+        "Denim" to 0xFF2F5D8A.toInt(),
+        "Ocean" to 0xFF264B62.toInt(),
+        "Ink Blue" to 0xFF1B2A49.toInt(),
+        "Dusk" to 0xFF4B4E6D.toInt(),
+        "Ice" to 0xFFD6ECF5.toInt(),
+        "Dusty Rose" to 0xFFC08081.toInt(),
+        "Blush" to 0xFFF0C4C0.toInt(),
+        "Mauve" to 0xFF9A7485.toInt(),
+        "Lilac" to 0xFFC8A2C8.toInt(),
+        "Aubergine" to 0xFF4A2545.toInt(),
+        "Ash" to 0xFFB5B3AF.toInt(),
+        "Graphite" to 0xFF4C4C4F.toInt(),
+        "Charcoal" to 0xFF333336.toInt(),
+        "Ink" to 0xFF17171C.toInt()
     )
 
+    private val namedColorLabs by lazy { namedColors.map { (name, rgb) -> name to Oklab.of(rgb) } }
+
+    /** The nearest named color as the eye sees it. Plain RGB distance calls most browns green. */
     fun guessColorName(color: Int): String {
-        val r = android.graphics.Color.red(color)
-        val g = android.graphics.Color.green(color)
-        val b = android.graphics.Color.blue(color)
-        var bestName = "Custom"
-        var bestDist = Int.MAX_VALUE
-        namedColors.forEach { (name, rgb) ->
-            val nr = android.graphics.Color.red(rgb)
-            val ng = android.graphics.Color.green(rgb)
-            val nb = android.graphics.Color.blue(rgb)
-            val dist = (r - nr) * (r - nr) + (g - ng) * (g - ng) + (b - nb) * (b - nb)
-            if (dist < bestDist) {
-                bestDist = dist
-                bestName = name
-            }
-        }
-        return bestName
+        val target = Oklab.of(color)
+        return namedColorLabs.minBy { (_, candidate) ->
+            val lightness = target[0] - candidate[0]
+            // OKLab understates chroma differences next to lightness, so they count double.
+            val greenRed = 2 * (target[1] - candidate[1])
+            val blueYellow = 2 * (target[2] - candidate[2])
+            lightness * lightness + greenRed * greenRed + blueYellow * blueYellow
+        }.first
     }
 
     data class PaletteStats(
@@ -726,9 +753,12 @@ object AtelierData {
         val darkestHex: String
     )
 
+    private const val MIN_WARMTH_STRENGTH = 0.04
+
     fun paletteStats(palette: List<PaletteColor>): PaletteStats {
         if (palette.isEmpty()) return PaletteStats(0f, "Neutral", 1f, "#000000", "#FFFFFF")
         var totalSat = 0f
+        var totalChroma = 0.0
         var hueSin = 0.0
         var hueCos = 0.0
         var lightest = palette.first()
@@ -737,9 +767,12 @@ object AtelierData {
             val hsv = FloatArray(3)
             android.graphics.Color.colorToHSV(pc.color, hsv)
             totalSat += hsv[1]
+            // Weight hue by chroma: greys report hue 0, which would count as red.
             val hueRadians = hsv[0] * PI / 180.0
-            hueSin += sin(hueRadians)
-            hueCos += cos(hueRadians)
+            val chroma = (hsv[1] * hsv[2]).toDouble()
+            totalChroma += chroma
+            hueSin += sin(hueRadians) * chroma
+            hueCos += cos(hueRadians) * chroma
             val lum = android.graphics.Color.red(pc.color) * 0.299f + android.graphics.Color.green(pc.color) * 0.587f + android.graphics.Color.blue(pc.color) * 0.114f
             val lightLum = android.graphics.Color.red(lightest.color) * 0.299f + android.graphics.Color.green(lightest.color) * 0.587f + android.graphics.Color.blue(lightest.color) * 0.114f
             val darkLum = android.graphics.Color.red(darkest.color) * 0.299f + android.graphics.Color.green(darkest.color) * 0.587f + android.graphics.Color.blue(darkest.color) * 0.114f
@@ -748,10 +781,13 @@ object AtelierData {
         }
         val avgSat = totalSat / palette.size
         val avgHue = ((atan2(hueSin, hueCos) * 180.0 / PI + 360.0) % 360.0).toFloat()
+        // How far the hues agree, scaled by how colorful the palette is.
+        val hueStrength = hypot(hueSin, hueCos) / palette.size
         val warmth = when {
-            avgHue in 0f..60f || avgHue >= 300f -> "Warm"
-            avgHue in 120f..180f -> "Cool"
-            else -> "Neutral"
+            totalChroma / palette.size < MIN_WARMTH_STRENGTH -> "Neutral"
+            hueStrength < MIN_WARMTH_STRENGTH -> "Mixed"
+            avgHue <= 80f || avgHue >= 310f -> "Warm"
+            else -> "Cool"
         }
         val l1 = android.graphics.Color.luminance(lightest.color).toFloat() + 0.05f
         val l2 = android.graphics.Color.luminance(darkest.color).toFloat() + 0.05f
@@ -795,26 +831,27 @@ object AtelierData {
 
     enum class ColorBlindnessType { Protanopia, Deuteranopia, Tritanopia }
 
-    private val protanopiaMatrix = floatArrayOf(
-        0.567f, 0.433f, 0f, 0f, 0f,
-        0.558f, 0.442f, 0f, 0f, 0f,
-        0f, 0.242f, 0.758f, 0f, 0f,
-        0f, 0f, 0f, 1f, 0f
+    // Machado, Oliveira & Fernandes (2009), full severity. These apply to linear RGB.
+    private val protanopiaMatrix = doubleArrayOf(
+        0.152286, 1.052583, -0.204868,
+        0.114503, 0.786281, 0.099216,
+        -0.003882, -0.048116, 1.051998
     )
 
-    private val deuteranopiaMatrix = floatArrayOf(
-        0.625f, 0.375f, 0f, 0f, 0f,
-        0.7f, 0.3f, 0f, 0f, 0f,
-        0f, 0.3f, 0.7f, 0f, 0f,
-        0f, 0f, 0f, 1f, 0f
+    private val deuteranopiaMatrix = doubleArrayOf(
+        0.367322, 0.860646, -0.227968,
+        0.280085, 0.672501, 0.047413,
+        -0.011820, 0.042940, 0.968881
     )
 
-    private val tritanopiaMatrix = floatArrayOf(
-        0.95f, 0.05f, 0f, 0f, 0f,
-        0f, 0.433f, 0.567f, 0f, 0f,
-        0f, 0.475f, 0.525f, 0f, 0f,
-        0f, 0f, 0f, 1f, 0f
+    private val tritanopiaMatrix = doubleArrayOf(
+        1.255528, -0.076749, -0.178779,
+        -0.078411, 0.930809, 0.147602,
+        0.004733, 0.691367, 0.303900
     )
+
+    /** Lab distance below which two colors are treated as hard to tell apart. */
+    private const val LOOKALIKE_LAB_DISTANCE = 10.0
 
     fun applyColorBlindness(color: Int, type: ColorBlindnessType): Int {
         val matrix = when (type) {
@@ -822,92 +859,113 @@ object AtelierData {
             ColorBlindnessType.Deuteranopia -> deuteranopiaMatrix
             ColorBlindnessType.Tritanopia -> tritanopiaMatrix
         }
-        val r = android.graphics.Color.red(color)
-        val g = android.graphics.Color.green(color)
-        val b = android.graphics.Color.blue(color)
-        val newR = (matrix[0] * r + matrix[1] * g + matrix[2] * b).toInt().coerceIn(0, 255)
-        val newG = (matrix[5] * r + matrix[6] * g + matrix[7] * b).toInt().coerceIn(0, 255)
-        val newB = (matrix[10] * r + matrix[11] * g + matrix[12] * b).toInt().coerceIn(0, 255)
-        return android.graphics.Color.rgb(newR, newG, newB)
+        val r = channelToLinear(android.graphics.Color.red(color))
+        val g = channelToLinear(android.graphics.Color.green(color))
+        val b = channelToLinear(android.graphics.Color.blue(color))
+        fun channel(row: Int): Int =
+            linearToChannel(matrix[row] * r + matrix[row + 1] * g + matrix[row + 2] * b)
+        return android.graphics.Color.rgb(channel(0), channel(3), channel(6))
+    }
+
+    private fun channelToLinear(channel: Int): Double {
+        val value = channel / 255.0
+        return if (value <= 0.04045) value / 12.92 else ((value + 0.055) / 1.055).pow(2.4)
+    }
+
+    private fun linearToChannel(linear: Double): Int {
+        val value = linear.coerceIn(0.0, 1.0)
+        val encoded = if (value <= 0.0031308) value * 12.92 else 1.055 * value.pow(1 / 2.4) - 0.055
+        return (encoded * 255).roundToInt().coerceIn(0, 255)
     }
 
     fun checkColorBlindnessConflict(colorA: Int, colorB: Int, type: ColorBlindnessType): Boolean {
-        val simA = applyColorBlindness(colorA, type)
-        val simB = applyColorBlindness(colorB, type)
-        val dr = android.graphics.Color.red(simA) - android.graphics.Color.red(simB)
-        val dg = android.graphics.Color.green(simA) - android.graphics.Color.green(simB)
-        val db = android.graphics.Color.blue(simA) - android.graphics.Color.blue(simB)
-        val distance = dr * dr + dg * dg + db * db
-        return distance < 5000
+        return labDistance(applyColorBlindness(colorA, type), applyColorBlindness(colorB, type)) <
+            LOOKALIKE_LAB_DISTANCE
     }
 
-    fun generateShareBitmap(palette: List<PaletteColor>, title: String, width: Int = 1080, height: Int = 1920): Bitmap {
-        val bitmap = createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = android.graphics.Canvas(bitmap)
-        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    /** A 4:5 poster of the palette, set in the app's typeface. */
+    fun generateShareBitmap(
+        context: Context,
+        palette: List<PaletteColor>,
+        title: String,
+        width: Int = 1080,
+        height: Int = 1350
+    ): Bitmap {
+        val bitmap = createBitmap(width, height)
+        val canvas = Canvas(bitmap)
         canvas.drawColor("#F2F2F7".toColorInt())
-        val titlePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.BLACK
-            textSize = 72f
-            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
-        }
-        val subtitlePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = "#5F5F65".toColorInt()
-            textSize = 36f
-            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL)
-        }
-        val hexPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.BLACK
-            textSize = 32f
-            typeface = android.graphics.Typeface.create("monospace", android.graphics.Typeface.NORMAL)
-        }
-        val brandPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = "#007AFF".toColorInt()
-            textSize = 28f
-            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
-        }
-        val margin = 80f
-        var y = 200f
-        val safeTitle = android.text.TextUtils.ellipsize(
-            title,
-            android.text.TextPaint(titlePaint),
-            width - (margin * 2f),
-            android.text.TextUtils.TruncateAt.END
-        ).toString()
-        canvas.drawText(safeTitle, margin, y, titlePaint)
-        y += 60f
-        canvas.drawText("${palette.size} colors · Campalette", margin, y, subtitlePaint)
-        y += 120f
-        val swatchHeight = (height - y.toInt() - 300) / palette.size.coerceAtLeast(1)
-        palette.forEach { pc ->
-            paint.color = pc.color
-            canvas.drawRoundRect(margin, y, width - margin, y + swatchHeight - 20, 24f, 24f, paint)
-            val textY = y + swatchHeight / 2f + 12f
-            val textColor = if (android.graphics.Color.luminance(pc.color) > 0.5f) {
-                android.graphics.Color.BLACK
+
+        val manrope = runCatching { ResourcesCompat.getFont(context, R.font.manrope_variable) }.getOrNull()
+        fun textPaint(size: Float, weight: Int, ink: Int) = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = size
+            color = ink
+            letterSpacing = if (size > 60f) -0.02f else 0f
+            if (manrope != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                typeface = manrope
+                fontVariationSettings = "'wght' $weight"
             } else {
-                android.graphics.Color.WHITE
+                typeface = if (weight >= 600) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             }
-            hexPaint.color = textColor
-            canvas.drawText("${pc.name}  ${pc.hexCode}", margin + 40f, textY, hexPaint)
-            y += swatchHeight
         }
-        canvas.drawText("CAMPALETTE", margin, height - 80f, brandPaint)
+
+        val margin = 64f
+        val black = android.graphics.Color.BLACK
+        val secondary = "#5F5F65".toColorInt()
+        val titlePaint = textPaint(76f, 750, black)
+        val captionPaint = textPaint(34f, 500, secondary)
+        val contentWidth = width - margin * 2
+        canvas.drawText(
+            TextUtils.ellipsize(title, titlePaint, contentWidth, TextUtils.TruncateAt.END).toString(),
+            margin, 150f, titlePaint
+        )
+        canvas.drawText(
+            context.resources.getQuantityString(R.plurals.library_color_count, palette.size, palette.size),
+            margin, 208f, captionPaint
+        )
+        val brand = context.getString(R.string.app_name)
+        canvas.drawText(brand, margin, height - 62f, captionPaint)
+
+        val card = RectF(margin, 262f, width - margin, height - 132f)
+        val bandHeight = card.height() / palette.size.coerceAtLeast(1)
+        val fill = Paint()
+        canvas.withClip(Path().apply { addRoundRect(card, 56f, 56f, Path.Direction.CW) }) {
+            palette.forEachIndexed { index, swatch ->
+                val top = card.top + index * bandHeight
+                fill.color = swatch.color
+                // Overlap by a pixel so rounding cannot leave a seam between bands.
+                drawRect(card.left, top, card.right, top + bandHeight + 1f, fill)
+                val ink = readableInk(swatch.color)
+                val hexPaint = textPaint(40f, 700, ink)
+                val namePaint = textPaint(34f, 500, ink)
+                val baseline = top + bandHeight / 2f + 14f
+                drawText(swatch.hexCode, card.left + 44f, baseline, hexPaint)
+                val name = guessColorName(swatch.color)
+                drawText(name, card.right - 44f - namePaint.measureText(name), baseline, namePaint)
+            }
+        }
         return bitmap
     }
+
+    /** Black or white, whichever contrasts more with [background]. */
+    fun readableInk(background: Int): Int =
+        if (android.graphics.Color.luminance(background) > 0.179f) {
+            android.graphics.Color.BLACK
+        } else {
+            android.graphics.Color.WHITE
+        }
 
     // Palette extraction and the review screen only ever need ~1080px on the long
     // edge. Decoding the full-resolution JPEG and downscaling afterwards wastes
     // most of its time on pixels that get thrown away immediately, so we decode
     // straight to a sampled-down bitmap instead.
-    private const val DECODE_TARGET_MAX_DIMENSION = 1080
+    private const val DECODE_TARGET_SHORT_SIDE = 1200
 
     private fun imageProxyToBitmap(image: ImageProxy): Bitmap {
         if (image.format == ImageFormat.JPEG || image.planes.size == 1) {
             val buffer = image.planes[0].buffer
             val bytes = ByteArray(buffer.remaining())
             buffer.get(bytes)
-            val decoded = decodeSampledBitmap(bytes, DECODE_TARGET_MAX_DIMENSION)
+            val decoded = decodeSampledBitmap(bytes, DECODE_TARGET_SHORT_SIDE)
             return rotateBitmap(decoded, image.imageInfo.rotationDegrees)
         }
 
@@ -925,7 +983,7 @@ object AtelierData {
         val yuvImage = YuvImage(nv21, ImageFormat.NV21, image.width, image.height, null)
         val out = ByteArrayOutputStream()
         yuvImage.compressToJpeg(Rect(0, 0, image.width, image.height), 92, out)
-        val decoded = decodeSampledBitmap(out.toByteArray(), DECODE_TARGET_MAX_DIMENSION)
+        val decoded = decodeSampledBitmap(out.toByteArray(), DECODE_TARGET_SHORT_SIDE)
 
         return rotateBitmap(decoded, image.imageInfo.rotationDegrees)
     }

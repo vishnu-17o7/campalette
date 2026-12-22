@@ -11,7 +11,7 @@ The product has three root destinations: Library, Camera, and Settings. Editing 
 - Use one clear hierarchy: large root title, grouped content, then actions.
 - Reserve glass for floating navigation chrome; ordinary content uses opaque grouped surfaces.
 - Keep the camera edge-to-edge and visually dominant.
-- Use system-blue for navigation and primary actions, system-green for enabled switches, and system-red for destructive actions.
+- Use one accent per screen for navigation, selection, and primary actions: system-blue, or a color from the active palette. Use system-green for enabled switches, and system-red for destructive actions.
 - Prefer sentence case, short labels, and familiar platform patterns.
 - Avoid serif or italic type, decorative gradients, floating tags, pill filters, and card-per-row layouts.
 
@@ -21,28 +21,39 @@ The product has three root destinations: Library, Camera, and Settings. Editing 
 
 | Token | Value | Usage |
 |---|---:|---|
-| Background | `#F2F2F7` | Grouped screen background |
-| Group surface | `#FFFFFF` | Inset lists, sheets, editor rows |
-| Secondary fill | `#E5E5EA` | Search, segmented controls, disabled tracks |
+| Background | `#F2F2F7` | Grouped screen background, sheets |
+| Card | `#FFFFFF` | Inset groups, editor rows, name field |
+| Control fill | `#767680` at 14% | Search, segmented controls, slider track |
+| Button fill | `#767680` at 18% | Secondary buttons |
 | Label | `#000000` | Primary text |
 | Secondary label | `#5F5F65` | Metadata and supporting copy |
-| Separator | `#C6C6C8` | Inset dividers |
-| Accent | `#007AFF` | Selection, navigation, primary actions |
+| Separator | `#3C3C43` at 20% | Inset dividers |
+| Accent | `#006BD6` | Navigation, selection, primary actions. A step deeper than system-blue, to reach 4.5:1 |
 | Success | `#34C759` | Enabled switches |
-| Destructive | `#FF3B30` | Remove and destructive actions |
+| Destructive | `#C9000F` text, `#E0202B` fill | Remove actions, swipe to delete |
 
 ### Dark
 
 | Token | Value | Usage |
 |---|---:|---|
 | Background | `#000000` | Root background |
-| Group surface | `#1C1C1E` | Inset groups and sheets |
-| Elevated surface | `#2C2C2E` | Secondary containers |
+| Card and sheet | `#1C1C1E` | Inset groups, sheets |
+| Card on a sheet | `#2C2C2E` | Groups inside sheets |
 | Label | `#F5F5F7` | Primary text |
-| Secondary label | `#B7B7BC` | Metadata |
-| Accent | `#0A84FF` | Dark-mode selection and actions |
+| Secondary label | `#A1A1A8` | Metadata |
+| Accent | `#409CFF` text, `#0070E0` fill | Navigation, selection, primary actions |
+| Destructive | `#FF6961` text, `#D92D2A` fill | Remove actions, swipe to delete |
 
-Captured palettes may subtly tint selected controls when Palette accent is enabled. The grouped background, body text, destructive color, and switch color remain stable.
+Surfaces get lighter as they come forward: page, card, card on a sheet.
+
+### Palette accent
+
+When Palette accent is on, one color from the active palette replaces the accent everywhere, so a screen never mixes two tints. It is the leading color, or the most vivid one if the leading color is close to grey.
+
+- Hue is kept. Lightness is adjusted until text and button labels reach 4.5:1.
+- Reds within about 20 degrees of the destructive color are skipped, because every control would look like a delete button.
+- Neutral palettes keep system-blue.
+- Backgrounds, body text, destructive actions, and switches never change.
 
 ## Typography
 
@@ -50,41 +61,47 @@ Manrope is the only product typeface. Its variable `wght` axis must be set expli
 
 | Role | Weight | Size / line | Usage |
 |---|---:|---:|---|
-| Large title | 700 | 34 / 40sp | Library and Settings roots |
-| Headline | 700 | 24–28 / 29–34sp | Empty states and detail emphasis |
-| Navigation title | 600 | 16 / 21sp | Pushed editor and sheet headers |
-| Body | 400 | 17 / 24sp | Rows and primary copy |
-| Secondary body | 400 | 15 / 21sp | Metadata and descriptions |
-| Labels | 500–600 | 11–15sp | Tabs, controls, section labels |
+| Large title | Bold | 34 / 41sp | Library and Settings roots, hex in color detail |
+| Headline | Bold | 24–28 / 30–34sp | Empty states and detail emphasis |
+| Navigation title | SemiBold | 17 / 22sp | Editor, sheets, collapsed root titles, buttons |
+| Body | Normal | 17 / 22sp | Rows and primary copy |
+| Secondary body | Normal | 15 / 20sp | Metadata and descriptions |
+| Footnote | Normal | 13 / 18sp | Copy beneath groups |
+| Labels | SemiBold | 11–15sp | Tabs, controls, section headers |
 
-Use tabular-looking hex values with bold sans-serif styling. Do not use all-caps eyebrow labels, italics, or editorial serif display type.
+Set hex, RGB, and HSL values with tabular figures (`TextStyle.tabular()`), so they line up from row to row. Do not use all-caps eyebrow labels, italics, or editorial serif display type.
+
+Text follows the system font size. Fixed-height controls (tabs, segments, the editor bar) stop growing early so their labels are not cut off.
 
 ## Shape and Spacing
 
 | Element | Radius / size |
 |---|---:|
-| Small controls | 10–12dp |
-| Search and buttons | 12–14dp |
-| Inset groups | 16dp |
-| Sheets | 28dp top corners |
-| Floating navigation island | 30dp capsule |
-| Navigation island | 252dp max width / 60dp height |
+| Buttons, search, fields, segmented controls, toasts | Capsule |
+| Swatches | 12dp |
+| Inset groups, palette strips | 22dp |
+| Sheets | 34dp top corners |
+| Floating navigation island and its pill | Capsule |
+| Navigation island | 270dp max width / 64dp height |
 | Camera shutter | 76dp outer / 60dp inner |
 
-Use 16–20dp screen insets, 8–12dp between related controls, and 20–28dp between sections. Separators begin after leading content rather than spanning through icons or swatches.
+Use `AtelierSpacing`: 16dp screen insets, 16dp card insets, 28dp between sections. Keep 8–12dp between related controls. Swatches carry a hairline edge, so near-white and near-black stay visible. Separators begin after leading content rather than spanning through icons or swatches.
 
 ## Navigation
 
 ### Floating Glass Navigation Island
 
 - Three equal destinations: Library, Camera, Settings.
-- Maximum width 252dp with 16dp minimum side insets.
+- Maximum width 270dp with 16dp minimum side insets.
 - 28dp live blur, subtle noise, a hairline highlight, and no more than 4dp shadow.
 - Camera uses dark translucent glass with white inactive items; grouped screens use light glass with dark items.
+- The lens nearly fills the island: 4dp from the edge on every side, so both curves run parallel. A 24dp icon and its label are centered in it as one group, with equal space above and below.
+- The lens stays faint (5.5% light, 11% dark, 20% over the camera), so the colored label on it stays readable. In dark mode the island is a step lighter than the page.
 - One continuous translucent lens marks the current screen. It tracks horizontal dragging 1:1, projects release velocity, then springs to Library, Camera, or Settings.
 - Tapping remains an equal first-class navigation path; the drag gesture is never required.
 - Reduced motion keeps direct tracking but snaps the lens without spatial settling.
 - The island is navigation only. Capture is never embedded in it.
+- Content fades into the page behind the island instead of colliding with it.
 - Hide the island during Editor, color detail, and export/detail overlays.
 
 ### Transitions
@@ -100,6 +117,8 @@ Use 16–20dp screen insets, 8–12dp between related controls, and 20–28dp be
 - The segmented control uses one sliding pill, the same motion language as the navigation island.
 - Switches use a 51 × 31dp track. The thumb tracks a drag 1:1, then springs; tap is critically damped with no bounce.
 - List rows highlight; they do not shrink.
+- Rows swipe sideways to delete and reveal a red action underneath. Every delete can be undone.
+- Copying turns the row's copy icon into a check. Android 13 and later add their own confirmation, so the app does not repeat it.
 - Bounce (damping ~0.82) is only for a flick that already carried momentum.
 
 ## Screen Patterns
@@ -109,22 +128,31 @@ Use 16–20dp screen insets, 8–12dp between related controls, and 20–28dp be
 - Full-bleed preview under transparent system bars.
 - 44dp visible circular chrome inside 48dp touch targets.
 - A separate 76dp shutter sits above the navigation island and scales briefly on press.
-- Captured results show one compact review surface with swatches, Retake, and Edit palette.
+- Soft shading at the top and bottom keeps white controls readable over bright scenes.
+- A short hint explains tap-to-sample until there is a palette.
+- The sampling magnifier wears the sampled color as its ring. The circle in its center is exactly the area that is read.
+- A sample is the color of the surface under the finger: noise is averaged out, and pixels across an edge are left out.
+- Captured results show one compact review surface with swatches, Retake, and Edit palette. Dots mark where each color was found.
+- A photo shared from another app opens straight in this review.
 - Active palette sampling uses a small translucent strip, never a second navigation bar.
 
 ### Library
 
-- 34sp large title.
+- 34sp large title that collapses into a compact bar on scroll.
 - One native search field and one segmented filter.
-- Palettes live in a single inset group with swatch preview, title, metadata, separator, and disclosure indicator.
+- Palettes live in a single inset group with the photo above its palette strip, title, metadata, separator, and a bookmark that shows and toggles the saved state.
 - Empty state directs the user to Camera without adding decorative cards.
 
 ### Editor
 
-- Pushed navigation bar with Back, Share, and Save.
-- Name field, one harmony segmented control, compact palette statistics, and one inset swatch group.
-- Tapping a swatch selects the harmony seed; the selected row uses a checkmark and subtle accent fill.
-- Inspecting a color opens detail. Long press supports reordering; removal remains destructive.
+- Pinned navigation bar with Back, Share, and Save.
+- The photo sits at the top with the palette as one strip beneath it, in a single rounded card. On wide screens the strip moves beside the photo.
+- A dot of each color marks where it was found. Tapping a dot or its swatch lights up that color in the photo and dims the rest. Tapping again, or anywhere else in the photo, shows all of it.
+- Palettes without a photo show the strip alone.
+- The tapped color also becomes the base for harmonies, marked with a dot in the strip.
+- A footnote under the strip gives count, warmth, and saturation, or the share of the photo while a color is lit.
+- The harmony control starts at Original and always returns to it. Trying a harmony never loses the captured colors.
+- Tapping a row opens color detail. Long press lifts a row to reorder it. Swiping deletes it.
 
 ### Settings
 
@@ -134,8 +162,11 @@ Use 16–20dp screen insets, 8–12dp between related controls, and 20–28dp be
 
 ### Detail and Sheets
 
-- Color detail uses a 232dp color hero, 34sp bold hex value, grouped copy rows, sentence-case Tints/Shades, and a red remove action.
-- Color vision and export are bottom sheets with a scrim, 28dp top corners, drag handle, centered title, and blue Done action.
+- Color detail uses a 232dp color hero, 34sp bold hex value, grouped copy rows, and a red remove action.
+- Tints and shades form one ramp. Tapping a step shows that color in place, ready to copy, save, or add.
+- Actions appear only when they apply: Add to palette or Remove from palette, never both.
+- Color vision and export share `AtelierSheet`: as tall as its content, 34dp top corners, drag handle, centered title, and Done. It can be pulled down from anywhere, and the scrim follows the finger.
+- Color vision shows the original and simulated color as touching halves, then the whole palette as simulated.
 - Export formats and actions use grouped rows with inset separators.
 
 ## Logo

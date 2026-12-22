@@ -5,7 +5,8 @@ Point the camera at a scene or choose a photo, then extract a balanced color stu
 Built for designers, artists, developers, and photographers:
 
 - Capture palettes from the live camera
-- Import a specific image with Android's privacy-friendly photo picker
+- Import a specific image with Android's privacy-friendly photo picker, or share one from any app
+- See where each color was found: tap it, and that part of the photo lights up
 - Sample individual colors from captured scenes
 - Build analogous, complementary, and tonal harmonies
 - Reorder, remove, and inspect palette colors

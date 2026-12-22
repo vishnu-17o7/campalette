@@ -5,8 +5,6 @@ import android.util.Log
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.TextureView
-import android.view.View
-import android.view.ViewGroup
 import android.util.Size
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
@@ -41,6 +39,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.createBitmap
+import androidx.core.view.children
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.vishnu.campalette.BuildConfig
 import com.vishnu.campalette.MainActivity
@@ -48,7 +47,7 @@ import com.vishnu.campalette.R
 import com.vishnu.campalette.ui.theme.LocalReducedMotion
 import kotlin.math.roundToInt
 
-private const val SAMPLE_BUFFER_MAX_DIMENSION = 480
+private const val SAMPLE_BUFFER_MAX_DIMENSION = 1280
 
 // Palette extraction and the review screen never need more than ~1080px on the
 // long edge, so we ask the sensor for a much smaller capture up front. This
@@ -57,55 +56,57 @@ private const val SAMPLE_BUFFER_MAX_DIMENSION = 480
 private const val CAPTURE_TARGET_LONG_EDGE = 1600
 private const val CAPTURE_TARGET_SHORT_EDGE = 1200
 
+/**
+ * Captures what the preview shows on screen as a small bitmap.
+ *
+ * [PreviewView.getBitmap] does the same at full size, which is too slow for a tap on the UI thread.
+ */
 private class PreviewSampleBuffer {
-    private var bitmap: Bitmap? = null
+    private var content: Bitmap? = null
+    private var visible: Bitmap? = null
 
     fun capture(previewView: PreviewView): Bitmap? {
         if (previewView.width <= 0 || previewView.height <= 0) return null
-        val largestDimension = maxOf(previewView.width, previewView.height)
-        val scale = minOf(1f, SAMPLE_BUFFER_MAX_DIMENSION.toFloat() / largestDimension)
-        val targetWidth = (previewView.width * scale).roundToInt().coerceAtLeast(1)
-        val targetHeight = (previewView.height * scale).roundToInt().coerceAtLeast(1)
-        val current = bitmap
-        val target = if (
-            current == null || current.isRecycled ||
-            current.width != targetWidth || current.height != targetHeight
-        ) {
-            current?.recycle()
-            createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888).also { bitmap = it }
-        } else {
-            current
-        }
+        val textureView = previewView.children.firstNotNullOfOrNull { it as? TextureView }
+            ?.takeIf { it.width > 0 && it.height > 0 }
+            ?: return previewView.bitmap
+        val contentTarget = content.reuseOrCreate(textureView.width, textureView.height)
+        content = contentTarget
+        val frame = textureView.getBitmap(contentTarget) ?: return null
+        val target = visible.reuseOrCreate(previewView.width, previewView.height)
+        visible = target
 
-        val textureView = previewView.findDescendantTextureView()
-        textureView?.getBitmap(target)?.let { return it }
-        val fallback = previewView.bitmap ?: return null
-        return try {
-            android.graphics.Canvas(target).drawBitmap(
-                fallback,
-                null,
-                android.graphics.Rect(0, 0, target.width, target.height),
-                android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
-            )
-            target
-        } finally {
-            fallback.takeUnless(Bitmap::isRecycled)?.recycle()
+        // A TextureView bitmap holds the whole camera frame. PreviewView crops it by transforming
+        // the view, so apply the same transforms here or colors come from beside the finger.
+        val frameToScreen = textureView.getTransform(null).apply {
+            preScale(textureView.width / frame.width.toFloat(), textureView.height / frame.height.toFloat())
+            postConcat(textureView.matrix)
+            postTranslate(textureView.left.toFloat(), textureView.top.toFloat())
+            postScale(target.width / previewView.width.toFloat(), target.height / previewView.height.toFloat())
         }
+        android.graphics.Canvas(target).drawBitmap(
+            frame,
+            frameToScreen,
+            android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+        )
+        return target
     }
 
     fun recycle() {
-        bitmap?.takeUnless(Bitmap::isRecycled)?.recycle()
-        bitmap = null
+        content?.recycle()
+        visible?.recycle()
+        content = null
+        visible = null
     }
-}
 
-private fun View.findDescendantTextureView(): TextureView? {
-    if (this is TextureView) return this
-    if (this !is ViewGroup) return null
-    repeat(childCount) { index ->
-        getChildAt(index).findDescendantTextureView()?.let { return it }
+    private fun Bitmap?.reuseOrCreate(sourceWidth: Int, sourceHeight: Int): Bitmap {
+        val scale = minOf(1f, SAMPLE_BUFFER_MAX_DIMENSION.toFloat() / maxOf(sourceWidth, sourceHeight))
+        val width = (sourceWidth * scale).roundToInt().coerceAtLeast(1)
+        val height = (sourceHeight * scale).roundToInt().coerceAtLeast(1)
+        if (this != null && !isRecycled && this.width == width && this.height == height) return this
+        this?.recycle()
+        return createBitmap(width, height, Bitmap.Config.ARGB_8888)
     }
-    return null
 }
 
 private class ExploreSession {
